@@ -1,4 +1,5 @@
 # D.U.M.-E. III
+! [D.U.M.-E.] (docs/images/DUM-E.png)
 
 ## Overview
 EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik Verma
