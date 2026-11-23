@@ -17,6 +17,8 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
 - git branch (lists local branches, current branch indicated by *)
 - git branch -a (lists local AND remote branches)
 - git switch name-of-branch (switches to existing branch)
+- git restore --source name-of-other-branch -- name-of-file (adds file from another branch onto yours)
+- git restore --source name-of-other-branch -- grandparent-folder/parent-folder/folder (adds folder from another branch onto yours)
 
 ## Editing in a Specific Branch
 - git pull
