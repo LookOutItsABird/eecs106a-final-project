@@ -4,6 +4,10 @@
 ## Overview
 EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik Verma
 
+## Adding the Repository onto your Computer
+- In terminal, navigate to whichever folder you want to add repository to
+- git clone https://github.com/LookoutItsABird/eecs106a-final-project.git
+
 ## Creating a Branch
 - git branch name-of-branch (creates branch)
 - git push -u origin name-of-branch (publishes the branch to GitHub)
