@@ -31,6 +31,7 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
 - rviz2 (afterwards change Fixed Frame to camera_depth_optical_frame, click Add -> By Topic -> /camera/camera/depth/color/points)
 
 ## System Architecture
+![System Architecture](docs/images/SystemArchitecture.drawio.pdf)
 
 ## Example File Tree and Description
 - ros_workspaces/
