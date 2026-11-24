@@ -32,6 +32,7 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
 
 ## System Architecture
 ![System Architecture](docs/images/SystemArchitecture.png)
+![File Architecture](docs/images/FileArchitecture.png)
 
 ## Example File Tree and Description
 - ros_workspaces/
