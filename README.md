@@ -95,13 +95,20 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
 ## File Description
 | File | Responsibility |
 |---|---|
-| `detect_tools.py` | Runs the trained ML model on camera images and identifies tools. |
-| `process_pointcloud.py` | Processes depth information and filters irrelevant surfaces. |
-| `estimate_pose.py` | Estimates the position and orientation of detected objects. |
-| `visualize_detections.py` | Displays detections for debugging. |
-| `plan_grasp.py` | Determines candidate gripper poses. |
-| `motion_planner.py` | Interfaces with MoveIt 2 for collision-aware motion planning. |
-| `gripper_controller.py` | Controls opening and closing of the gripper. |
-| `pick_and_place.py` | Coordinates the overall picking and placement sequence. |
-| `train.py` | Trains the object detection model. |
-| `evaluate.py` | Evaluates model accuracy on unseen images. |
+| `detect_tools.py` | Runs the trained Machine Learning model on camera images and identifies objects via YOLO Segmentation |
+| `process_pointcloud.py` | Processes depth information and filters irrelevant surfaces to figure out object 3-Dimensional position and geometry |
+| `estimate_pose.py` | Estimates the position and orientation of detected objects, useful for plan_grasp.py |
+| `visualize_detections.py` | Displays detections for debugging (ex: estimated object coordinate frames, colored segmentation masks) |
+| `plan_grasp.py` | Determines candidate gripper poses (varies based on grasp location of tool and approach direction) |
+| `motion_planner.py` | Interfaces with MoveIt 2 for collision-aware motion planning |
+| `gripper_controller.py` | Controls opening and closing of the gripper |
+| `pick_and_place.py` | Coordinates the overall picking and placement sequence |
+| `train.py` | Trains the object detection model |
+| `evaluate.py` | Evaluates model accuracy on unseen images |
+
+# Notes:
+- processpointcloud.py and estimate_pose.py do not necessarily need to be separate files
+- visualize_detections.py technically unnecessary
+- plan_grasp.py unnecessary if you assume all objects are lying flat on a table!
+- gripper_controller.py does not need to be separate from pick_and_place.py
+- If utilizing a pre-existing dataset, then train.py and evaluate.py are necessary. If utilizing a pre-trained model, not necessary.
