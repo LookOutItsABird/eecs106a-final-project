@@ -25,3 +25,23 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
 - git add .
 - git commit -m "describe changes here"
 - git push
+
+## Lab 5 commands 
+- ros2 launch realsense2_camera rs_launch.py pointcloud.enable:= true rgb_camera.color_profile:=1920x1080x30
+- rviz2 (afterwards change Fixed Frame to camera_depth_optical_frame, click Add -> By Topic -> /camera/camera/depth/color/points)
+
+## File Tree and Description
+- ros_workspaces/
+    - package_name_here/
+        - package_name_here/ # Python source code
+            - __init__.py # identifies directory as Python package
+            - source_file_name_here.py
+        - resource/ # allows for package discovery
+            - package_name_here # empty marker file
+        - launch/ # launches multiple nodes with one command
+        - config/ # YAML files with various parameters (ex: HSV values)
+        - test/ # test scripts (Copyright, Python, custom unit tests)
+        - package.xml # package metadata and ROS dependencies
+        - setup.py # maps executables to entrypoints
+        - setup.cfg # specifies installation paths
+
