@@ -30,7 +30,7 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
 - ros2 launch realsense2_camera rs_launch.py pointcloud.enable:= true rgb_camera.color_profile:=1920x1080x30
 - rviz2 (afterwards change Fixed Frame to camera_depth_optical_frame, click Add -> By Topic -> /camera/camera/depth/color/points)
 
-## File Tree and Description
+## Example File Tree and Description
 - ros_workspaces/
     - package_name_here/
         - package_name_here/ # Python source code
@@ -44,4 +44,49 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
         - package.xml # package metadata and ROS dependencies
         - setup.py # maps executables to entrypoints
         - setup.cfg # specifies installation paths
+
+
+## Project File Tree and Description
+- ros_workspaces/
+    - src/
+        - perception/
+            - perception/
+                - __init__.py
+                - detect_tools.py
+                - process_pointcloud.py
+                - estimate_pose.py
+                - visualize_detections.py
+            - models/
+                - best.pt
+            - config/
+                - perception.yaml
+            - launch/
+                - perception.launch.py
+            - resource/
+            - test/
+            - package.xml
+            - setup.py
+            - setup.cfg
+        - grasp_planning/
+            - grasp_planning/
+                - __init__.py
+                - plan_grasp.py
+            - ...
+        - manipulation/
+            - manipulation/
+                - __init__.py
+                - motion_planner.py
+                - gripper_controller.py
+                - pick_and_place.py
+            - ...
+    - training/
+        - dataset/
+            - images/
+            - labels/
+            - data.yaml
+        - train.py
+        - evaluate.py
+    - README.md
+    - gitignore
+
 
