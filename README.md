@@ -92,6 +92,15 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
     - gitignore
 
 ## File Description
-| File | Description |
-| --- | --- |
-| package.xml | Package metadata and dependencies |
+| File | Responsibility |
+|---|---|
+| `detect_tools.py` | Runs the trained ML model on camera images and identifies tools. |
+| `process_pointcloud.py` | Processes depth information and filters irrelevant surfaces. |
+| `estimate_pose.py` | Estimates the position and orientation of detected objects. |
+| `visualize_detections.py` | Displays detections for debugging. |
+| `plan_grasp.py` | Determines candidate gripper poses. |
+| `motion_planner.py` | Interfaces with MoveIt 2 for collision-aware motion planning. |
+| `gripper_controller.py` | Controls opening and closing of the gripper. |
+| `pick_and_place.py` | Coordinates the overall picking and placement sequence. |
+| `train.py` | Trains the object detection model. |
+| `evaluate.py` | Evaluates model accuracy on unseen images. |
