@@ -1,0 +1,36 @@
+pick_and_place:
+  ros__parameters:
+    dry_run: false              # true = plan everything, move nothing
+    auto_start: false           # false = wait for: ros2 topic pub --once /pick_request std_msgs/String "{data: all}"
+    tools_to_pick: [wrench, hex_key, bolt]
+
+    # Where to put each tool down: [x, y] in base_link (m). The table height is taken from
+    # perception. MEASURE THESE on your table and check they're inside reach_box.
+    place_wrench: [0.35, 0.45]
+    place_hex_key: [0.45, 0.45]
+    place_bolt: [0.55, 0.45]
+    place_drop_height: 0.01     # release the tool this far above where it would touch the table
+
+    # Observe pose: all zeros = wherever the arm is when the node starts (free-drive it to a
+    # spot where the camera sees the whole table, like Lab 5). Or fill in 6 joint angles (rad).
+    observe_joint_names: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint,
+                          wrist_1_joint, wrist_2_joint, wrist_3_joint]
+    observe_joints: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+    # perception
+    detections_to_average: 3
+    detection_timeout: 15.0
+    settle_sec: 1.0             # wait after reaching the observe pose before trusting detections
+    min_confidence: 0.4
+
+    # motion
+    velocity_scaling: 0.2
+    acceleration_scaling: 0.2
+    planning_time: 5.0
+    controller: scaled_joint_trajectory_controller
+    reach_box: [-0.9, 0.9, -0.9, 0.9]   # fingertip x_min, x_max, y_min, y_max (base_link)
+
+    # gripper (Lab 5 /toggle_gripper service, which only toggles)
+    gripper_service: /toggle_gripper
+    gripper_starts_open: true   # must match the real gripper when the node starts
+    gripper_settle_sec: 1.0

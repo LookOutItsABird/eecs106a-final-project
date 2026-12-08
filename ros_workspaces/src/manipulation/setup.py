@@ -1,6 +1,8 @@
+from glob import glob
+
 from setuptools import find_packages, setup
 
-package_name = 'perception' # edit name here!
+package_name = 'manipulation'
 
 setup(
     name=package_name,
@@ -10,19 +12,20 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/config', glob('config/*.yaml')),
+        ('share/' + package_name + '/launch', glob('launch/*.launch.py')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='ee106a-student',
     maintainer_email='akira_murata@berkeley.edu',
-    description='TODO: Package description',
+    description='MoveIt motion planning, gripper control and the pick-and-place sequence',
     license='TODO: License declaration',
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
-            'process_pointcloud = perception.process_pointcloud:main',
-            'interactive_plane = perception.interactive_plane:main',
-            'hsv_tuner = perception.hsv_tuner:main',
-        ], # entrypoints allow you to execute commands via the terminal without specifying the file path!
+            'pick_and_place = manipulation.pick_and_place:main',
+            'planning_scene = manipulation.planning_scene:main',
+        ],
     },
 )

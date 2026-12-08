@@ -27,6 +27,7 @@ setup(
         'console_scripts': [
             'detect_tools = perception.detect_tools:main',
             'capture_images = perception.capture_images:main',
+            'camera_tf = perception.camera_tf:main',
         ],  # entrypoints allow you to execute commands via the terminal without the file path!
     },
 )

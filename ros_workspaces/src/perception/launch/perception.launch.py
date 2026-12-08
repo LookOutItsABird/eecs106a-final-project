@@ -1,11 +1,11 @@
-"""Start the RealSense (with depth aligned to color) and the tool detector.
+"""Start the RealSense (with depth aligned to color), the camera TF and the tool detector.
 
     ros2 launch perception perception.launch.py
     ros2 launch perception perception.launch.py launch_camera:=false   # camera already running
     ros2 launch perception perception.launch.py detector_weights:=/path/to/tools_best.pt
 
-The camera -> robot transform (wrist_3_link -> camera frame) is NOT started here; run the
-static TF node from the planning package as in Lab 5.
+camera_tf publishes wrist_3_link -> camera_link (see camera_tf.py); turn it off with
+launch_camera_tf:=false if something else already publishes the camera's position.
 """
 import os
 
@@ -55,6 +55,14 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'detector_weights', default_value='',
             description='Trained YOLO weights; empty = use the yaml value'),
+        DeclareLaunchArgument('launch_camera_tf', default_value='true'),
         realsense,
+        Node(
+            package='perception',
+            executable='camera_tf',
+            name='camera_tf',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('launch_camera_tf')),
+        ),
         OpaqueFunction(function=detector_node),
     ])
