@@ -1,4 +1,4 @@
-"""Detect wrenches, hex keys and bolts with the RealSense and publish their 3D poses.
+"""Detect hand tools (see tool_classes.py) with the RealSense and publish their 3D poses.
 
     ros2 launch perception perception.launch.py
     (or: ros2 run perception detect_tools --ros-args --params-file config/perception.yaml)
@@ -11,10 +11,10 @@ Pipeline, run ``process_rate`` times a second on the newest color + aligned dept
   3. Mask + depth -> table height, tool height, XY footprint       (process_pointcloud.py)
   4. PCA on the footprint -> position, yaw, length/width/height   (estimate_pose.py)
   5. Publish (all in ``target_frame``, default base_link):
-       /tool_pose/wrench, /tool_pose/hex_key, /tool_pose/bolt   PoseStamped (best of each)
+       /tool_pose/<tool> for every class in tool_classes.py   PoseStamped (best of each)
        /tool_poses               PoseArray, every detection
        /tool_detections          std_msgs/String, JSON with label, confidence, pose, size
-       TF frames wrench / hex_key / bolt (wrench_1, ... if max_per_class > 1)
+       TF frames named after each tool (wrench_1, ... if max_per_class > 1)
        /tool_detections/image    annotated camera image   (visualize_detections.py)
        /tool_detections/markers  RViz MarkerArray
 """
@@ -38,43 +38,8 @@ from visualization_msgs.msg import MarkerArray
 
 from perception import estimate_pose, process_pointcloud as pcp
 from perception.sam_segmenter import SamSegmenter, box_masks
+from perception.tool_classes import CLASS_NAMES, DEFAULT_WORLD_PROMPTS, normalize_label
 from perception.visualize_detections import draw_detections, make_marker_array
-
-CLASS_NAMES = ('wrench', 'hex_key', 'bolt')
-
-# Class names from datasets / prompts -> our three labels.
-# Add to this if your dataset calls them something else.
-LABEL_ALIASES = {
-    'wrench': 'wrench',
-    'spanner': 'wrench',
-    'open end wrench': 'wrench',
-    'combination wrench': 'wrench',
-    'hex key': 'hex_key',
-    'hexkey': 'hex_key',
-    'hex': 'hex_key',
-    'allen key': 'hex_key',
-    'allen wrench': 'hex_key',
-    'hex wrench': 'hex_key',
-    'l key': 'hex_key',
-    'bolt': 'bolt',
-    'hex bolt': 'bolt',
-    'screw': 'bolt',
-}
-
-# label:prompt pairs for zero-shot YOLO-World. Several prompts can map to one label.
-DEFAULT_WORLD_PROMPTS = [
-    'wrench:wrench',
-    'wrench:spanner',
-    'hex_key:allen key',
-    'hex_key:hex key',
-    'bolt:bolt',
-    'bolt:screw',
-]
-
-
-def normalize_label(name):
-    key = str(name).strip().lower().replace('_', ' ').replace('-', ' ')
-    return LABEL_ALIASES.get(key)
 
 
 @dataclass
@@ -87,7 +52,7 @@ class Detection:
 
 
 class ToolDetector:
-    """YOLO (custom-trained) or YOLO-World (zero-shot) box detector for the three tools."""
+    """YOLO (custom-trained) or YOLO-World (zero-shot) box detector for our tools."""
 
     def __init__(self, weights='', world_model='yolov8s-worldv2.pt', world_prompts=None,
                  conf=0.25, iou=0.5, imgsz=960, device=None):
@@ -205,7 +170,7 @@ class DetectToolsNode(Node):
         if self.detector.unknown_classes:
             self.get_logger().warn(
                 f'Ignoring model classes {self.detector.unknown_classes}; add them to '
-                'LABEL_ALIASES in detect_tools.py if they are one of our tools.')
+                'LABEL_ALIASES in tool_classes.py if they are one of our tools.')
 
         self.segmenter = None
         if use_sam:
