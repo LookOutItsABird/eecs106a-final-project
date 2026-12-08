@@ -1,0 +1,32 @@
+# Parameters for bin_localizer (perception/bin_localizer.py)
+bin_localizer:
+  ros__parameters:
+    # Name of the TF frame the tag detector publishes is <tag_frame_prefix><tag id>.
+    # ar_track_alvar uses "ar_marker_"; check yours with `ros2 run tf2_tools view_frames`.
+    tag_frame_prefix: 'ar_marker_'
+    bin_frame_prefix: 'bin_'        # published frames are bin_wrench, bin_hex_key, ...
+    base_frame: 'base_link'
+
+    frames_to_average: 20           # size of the rolling window of tag samples
+    min_samples: 5                  # samples needed before a bin counts as located
+    outlier_threshold_m: 0.03       # drop samples farther than this from the median
+    max_sample_age_s: 1.0           # ignore tag poses older than this
+    max_tag_age_s: 600.0            # drop a bin if its tag was not refreshed in this long
+                                    # (0 = never; never applied while locked)
+    flatten_to_yaw: true            # bin frame keeps only the tag's yaw (z up)
+    update_rate_hz: 10.0
+    publish_rate_hz: 10.0
+
+    # offset_xyz is in the flat tag frame: origin at the tag, x along the tag's x axis,
+    # z up, y = z cross x. It moves the frame from the tag to the middle of the bin (m).
+    # Use floats ([0.0, 0.1, 0.0]), not a mix of ints and floats.
+    bins:
+      wrench:
+        tag_id: 0
+        offset_xyz: [0.0, 0.10, 0.0]
+      hex_key:
+        tag_id: 1
+        offset_xyz: [0.0, 0.10, 0.0]
+      bolt:
+        tag_id: 2
+        offset_xyz: [0.0, 0.10, 0.0]
