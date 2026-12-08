@@ -1,0 +1,43 @@
+detect_tools:
+  ros__parameters:
+    # ---- topics and frames
+    color_topic: /camera/camera/color/image_raw
+    depth_topic: /camera/camera/aligned_depth_to_color/image_raw   # needs align_depth.enable:=true
+    camera_info_topic: /camera/camera/color/camera_info
+    target_frame: base_link
+    camera_frame: ""            # empty = use camera_info's frame (camera_color_optical_frame)
+
+    # ---- detector
+    # Path to weights from training/train.py (copied to training/weights/tools_best.pt).
+    # Leave empty to use zero-shot YOLO-World with world_prompts instead.
+    detector_weights: ""
+    world_model: yolov8s-worldv2.pt
+    world_prompts: ["wrench:wrench", "wrench:spanner", "hex_key:allen key", "hex_key:hex key",
+                    "bolt:bolt", "bolt:screw"]
+    conf_threshold: 0.25
+    iou_threshold: 0.5
+    imgsz: 960
+    device: ""                  # "" = auto (GPU if available), or "cpu", "0", ...
+    max_per_class: 1            # >1 publishes wrench, wrench_1, ... TF frames
+
+    # ---- segmentation (Segment Anything)
+    use_sam: true
+    sam_weights: sam2.1_b.pt    # sam2.1_t.pt or mobile_sam.pt if this is too slow
+
+    # ---- geometry
+    depth_scale: 0.001          # RealSense 16UC1 depth is in mm
+    min_depth: 0.1
+    max_depth: 1.5
+    min_mask_pixels: 100
+    mask_erode_px: 3
+    table_ring_inner_px: 6
+    table_ring_outer_px: 30
+    max_tool_height: 0.06
+    # [x_min, x_max, y_min, y_max, z_min, z_max] in target_frame; detections outside are dropped
+    workspace_xyz_min_max: [-2.0, 2.0, -2.0, 2.0, -1.0, 1.0]
+
+    # ---- output
+    process_rate: 2.0           # Hz
+    publish_tf: true
+    publish_debug_image: true
+    debug_image_scale: 0.5

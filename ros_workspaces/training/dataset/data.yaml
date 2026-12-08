@@ -1,0 +1,19 @@
+# YOLO dataset config for the three tools.
+# train.py / evaluate.py pass this file's absolute path to ultralytics, so the folders
+# below are relative to this file (no `path:` key needed).
+#
+# Layout (YOLO format, one .txt per image with lines "class x_center y_center w h", all 0-1):
+#   dataset/images/train/*.jpg   dataset/labels/train/*.txt
+#   dataset/images/val/*.jpg     dataset/labels/val/*.txt
+#   dataset/images/test/*.jpg    dataset/labels/test/*.txt
+# A Roboflow export instead uses train/images, valid/images, test/images with its own
+# data.yaml: either move the files into this layout, or run train.py --data <its data.yaml>
+# (check its class names are wrench, hex_key, bolt, or add aliases in detect_tools.py).
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: wrench
+  1: hex_key
+  2: bolt
