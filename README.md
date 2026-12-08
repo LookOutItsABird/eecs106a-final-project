@@ -60,8 +60,7 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
                 - process_pointcloud.py
                 - estimate_pose.py
                 - visualize_detections.py
-            - models/
-                - best.pt
+                - sam_segmenter.py
             - config/
                 - perception.yaml
             - launch/
@@ -96,7 +95,7 @@ EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik
 ## File Description
 | File | Responsibility |
 |---|---|
-| `detect_tools.py` | Runs the trained Machine Learning model on camera images and identifies objects via YOLO Segmentation |
+| `detect_tools.py` | Runs the trained Machine Learning model on camera images and identifies objects via Meta's Segment Anything Model |
 | `process_pointcloud.py` | Processes depth information and filters irrelevant surfaces to figure out object 3-Dimensional position and geometry |
 | `estimate_pose.py` | Estimates the position and orientation of detected objects, useful for plan_grasp.py |
 | `visualize_detections.py` | Displays detections for debugging (ex: estimated object coordinate frames, colored segmentation masks) |
