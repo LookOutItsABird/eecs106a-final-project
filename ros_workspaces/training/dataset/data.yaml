@@ -1,6 +1,6 @@
-train: /images/train
-val: /images/valid
-test: /images/test
+train: ../images/train
+val: ../images/val
+test: ../images/test
 
 nc: 1
 names: ['Hammer']
