@@ -1,0 +1,48 @@
+Here's what's left, in order.
+
+1. Things only you can provide
+A trained detector. There are no weights yet. Until there are, the code falls back to YOLO-World, which finds tools from text prompts and can mix up a hex key and a wrench.
+Collect images: ros2 run perception capture_images (SPACE saves a frame). Aim for a few hundred, taken from the robot's observe pose, with the tools in different positions and angles, sometimes touching.
+Label boxes as wrench, hex_key, bolt (Roboflow or CVAT) and export in YOLO format into ros_workspaces/training/dataset/ as train/val/test splits.
+Run python train.py, then python evaluate.py. Aim for mAP50 of about 0.9 or better for each tool.
+The gripper service. /toggle_gripper comes from the course gripper code, not from this repo. Start it the same way you did in Lab 5.
+2. Values to measure and edit
+manipulation.yaml
+
+place_wrench, place_hex_key, place_bolt: drop-off spots as [x, y] in base_link. The current numbers are placeholders. You can read real ones by touching the gripper to each spot and running ros2 run tf2_ros tf2_echo base_link wrist_3_link.
+gripper_starts_open: must match the real gripper when you launch.
+reach_box: tighten it to your table so the arm can never aim off it.
+grasp_planning.yaml
+
+gripper_length: distance from wrist_3_link to the fingertips. 0.135 is Lab 5's value; re-measure it.
+finger_yaw_offset: if the fingers end up parallel to the tool instead of across it, set this to 1.5708.
+grasp_offset_*: where along each tool to grab. Tune these on the real tools.
+estimate_pose.py
+
+NOMINAL_HEIGHTS: measure the thickness of each tool. These are only used when depth fails on shiny metal.
+obstacles.yaml
+
+This is Lab 5's table, wall and gripper boxes. Check that they still match your station.
+camera_tf.py (parameters)
+
+It uses Lab 5's camera mount offset, which only applies if the mount hasn't changed.
+It assumes the RealSense driver publishes its own TF (the driver's default). If the camera's frames don't connect to the robot's TF tree, set child_frame:=camera_depth_optical_frame.
+3. One-time setup on the lab computer
+
+pip install -r ros_workspaces/src/perception/requirements.txt   # ultralytics, numpy<2
+cd ros_workspaces && colcon build && source install/setup.bash
+The first run downloads the YOLO-World and SAM weights (a few hundred MB), so it needs internet.
+
+4. Running it
+Start the UR driver and the gripper service, as in Lab 5.
+Free-drive the arm to a pose where the camera sees the whole table. This becomes the observe pose.
+Check perception alone first: ros2 launch perception perception.launch.py detector_weights:=/abs/path/tools_best.pt Look at rqt_image_view /tool_detections/image and at the TF frames in RViz. The tool frames should sit on the real tools, with the red x axis pointing at the wide end.
+Dry run the full system: ros2 launch manipulation manipulation.launch.py dry_run:=true detector_weights:=... Then ros2 topic pub --once /pick_request std_msgs/String "{data: wrench}". Every step should log as planned in /pick_status. The /grasp_markers in RViz show where the fingers will go.
+Real run: the same command without dry_run, starting with one tool and your hand on the E-stop.
+5. Things most likely to break on the first real run
+None of the ROS code has run yet: there was no ROS, MoveIt, or GPU here. Only the math is tested.
+
+Topic names. The RealSense topic names may differ with your driver version; check with ros2 topic list. Aligned depth must be enabled, which the launch file does.
+SAM speed. SAM may be slow without a GPU. If so, set sam_weights: sam2.1_t.pt or mobile_sam.pt, or lower process_rate.
+Fingers touching the table. Thin tools like the hex key are grabbed only 4 mm above the table. If the fingers scrape, raise min_fingertip_above_table.
+MoveIt version differences. Straight-line moves fall back to normal planned moves if they fail. Watch the log for "Falling back".
