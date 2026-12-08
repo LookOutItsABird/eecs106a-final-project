@@ -3,7 +3,7 @@ val: ../images/val
 test: ../images/test
 
 nc: 1
-names: ['Hammer']
+names: ['hammer']
 
 roboflow:
   workspace: tweak3
