@@ -4,6 +4,8 @@
 ## Overview
 EECS/ME C106A final project for Wilfred Gonzalez, Akira Murata, Zoe Petty, Amrik Verma
 
+A UR7e arm with a wrist-mounted RealSense camera finds loose tools (wrench, hex key, bolt) on a table, picks them up top-down, and sorts each one into its designated bin. Tools are found with YOLO + SAM 2 + depth; the bins are found with AR tags, so the drop-off spots follow the bins if they get moved.
+
 ## Adding the Repository onto your Computer
 - In terminal, navigate to whichever folder you want to add repository to
 - git clone https://github.com/LookoutItsABird/eecs106a-final-project.git
