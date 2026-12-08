@@ -12,8 +12,13 @@ detect_tools:
     # Leave empty to use zero-shot YOLO-World with world_prompts instead.
     detector_weights: ""
     world_model: yolov8s-worldv2.pt
+    # label:prompt pairs, one or more prompts per label. Labels must be in tool_classes.py.
+    # (This list overrides DEFAULT_WORLD_PROMPTS in tool_classes.py: keep the two in sync,
+    # or delete this entry to use the defaults.)
     world_prompts: ["wrench:wrench", "wrench:spanner", "hex_key:allen key", "hex_key:hex key",
-                    "bolt:bolt", "bolt:screw"]
+                    "bolt:bolt", "hammer:hammer", "screwdriver:screwdriver", "pliers:pliers",
+                    "measuring_tape:tape measure", "measuring_tape:measuring tape",
+                    "screw:screw", "bolt_cutter:bolt cutters"]
     conf_threshold: 0.25
     iou_threshold: 0.5
     imgsz: 960
@@ -32,7 +37,7 @@ detect_tools:
     mask_erode_px: 3
     table_ring_inner_px: 6
     table_ring_outer_px: 30
-    max_tool_height: 0.06
+    max_tool_height: 0.06       # raise this if tall tools (hammer head, measuring tape) get clipped
     # [x_min, x_max, y_min, y_max, z_min, z_max] in target_frame; detections outside are dropped
     workspace_xyz_min_max: [-2.0, 2.0, -2.0, 2.0, -1.0, 1.0]
 
