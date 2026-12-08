@@ -1,6 +1,6 @@
-train: ros_workspaces/training/dataset/images/train
-val: ros_workspaces/training/dataset/images/valid
-test: ros_workspaces/training/dataset/images/test
+train: /images/train
+val: /images/valid
+test: /images/test
 
 nc: 1
 names: ['Hammer']
