@@ -1,4 +1,4 @@
-"""Start the RealSense (with depth aligned to color), the camera TF and the tool detector.
+"""Start the RealSense (depth aligned to color), the camera TF, the tool detector and the bins.
 
     ros2 launch perception perception.launch.py
     ros2 launch perception perception.launch.py launch_camera:=false   # camera already running
@@ -6,6 +6,12 @@
 
 camera_tf publishes wrist_3_link -> camera_link (see camera_tf.py); turn it off with
 launch_camera_tf:=false if something else already publishes the camera's position.
+
+The bins are found from ArUco tags (config/bins.yaml):
+  aruco_detector  tags in the color image  -> TF frames ar_marker_<id>
+  bin_localizer   ar_marker_<id> + offsets -> TF frames bin_<tool>
+launch_aruco:=false skips aruco_detector (use it if another node already publishes ar_marker_<id>),
+launch_bins:=false skips bin_localizer.
 """
 import os
 
@@ -36,6 +42,9 @@ def generate_launch_description():
     default_params = os.path.join(
         get_package_share_directory('perception'), 'config', 'perception.yaml')
 
+    default_bins = os.path.join(
+        get_package_share_directory('perception'), 'config', 'bins.yaml')
+
     launch_camera = LaunchConfiguration('launch_camera')
 
     realsense = IncludeLaunchDescription(
@@ -56,6 +65,9 @@ def generate_launch_description():
             'detector_weights', default_value='',
             description='Trained YOLO weights; empty = use the yaml value'),
         DeclareLaunchArgument('launch_camera_tf', default_value='true'),
+        DeclareLaunchArgument('launch_aruco', default_value='true'),
+        DeclareLaunchArgument('launch_bins', default_value='true'),
+        DeclareLaunchArgument('bins_file', default_value=default_bins),
         realsense,
         Node(
             package='perception',
@@ -65,4 +77,20 @@ def generate_launch_description():
             condition=IfCondition(LaunchConfiguration('launch_camera_tf')),
         ),
         OpaqueFunction(function=detector_node),
+        Node(
+            package='perception',
+            executable='aruco_detector',
+            name='aruco_detector',
+            output='screen',
+            parameters=[LaunchConfiguration('bins_file')],
+            condition=IfCondition(LaunchConfiguration('launch_aruco')),
+        ),
+        Node(
+            package='perception',
+            executable='bin_localizer',
+            name='bin_localizer',
+            output='screen',
+            parameters=[LaunchConfiguration('bins_file')],
+            condition=IfCondition(LaunchConfiguration('launch_bins')),
+        ),
     ])
