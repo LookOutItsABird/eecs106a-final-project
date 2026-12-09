@@ -1,4 +1,4 @@
-"""Pick up each detected tool and put it at its drop-off spot.
+"""Pick up each detected tool and put it in its bin.
 
     ros2 launch manipulation manipulation.launch.py             # whole system
     ros2 run manipulation pick_and_place --ros-args --params-file ...   # just this node
@@ -7,18 +7,21 @@ For each tool in ``tools_to_pick`` (on startup if auto_start, else on /pick_requ
 and for every single tool name sent on /pick_request:
   1. go to the observe pose (where the arm was when this node started, unless observe_joints
      is set) and wait for a few fresh /tool_detections of that tool, averaged
-  2. plan the grasp (grasp_planning.plan_grasp) and pick the gripper yaw needing the least
-     wrist rotation
-  3. open -> move above the tool -> straight down -> close -> straight up
-  4. move above the tool's drop-off spot -> straight down -> open -> straight up
-  5. back to the observe pose
+  2. on the first pick, wait for the bin_<tool> frames from perception's bin_localizer (built
+     from the ArUco tags), then lock them (bin_lock_service) so they stop moving
+  3. plan the grasp (grasp_planning.plan_grasp) and pick the gripper yaw needing the least
+     wrist rotation; find the tool's drop-off (bin frame, else place_<tool>) BEFORE touching it
+  4. open -> move above the tool -> straight down -> close -> straight up
+  5. move above the tool's bin -> straight down -> open -> straight up
+  6. back to the observe pose
 
-    ros2 topic pub --once /pick_request std_msgs/String "{data: all}"      # all tools
-    ros2 topic pub --once /pick_request std_msgs/String "{data: wrench}"   # just one
-    ros2 topic echo /pick_status                                            # progress
+    ros2 topic pub --once /pick_request std_msgs/String "{data: all}"          # all tools
+    ros2 topic pub --once /pick_request std_msgs/String "{data: hammer}"       # just one
+    ros2 topic echo /pick_status                                                # progress
 
 Set dry_run:=true to plan every motion without moving the robot or the gripper.
 """
+from dataclasses import dataclass
 import json
 import math
 import queue
@@ -31,13 +34,27 @@ from grasp_planning.plan_grasp import (
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
+from std_srvs.srv import SetBool
+from tf2_ros import Buffer, TransformException, TransformListener
 
 from manipulation.gripper_controller import GripperController
 from manipulation.motion_planner import joint_distance, MotionPlanner
 
-TOOLS = ('wrench', 'hex_key', 'bolt')
+# Must match CLASS_NAMES in perception/tool_classes.py and the bins in perception/config/bins.yaml
+TOOLS = ('hex_key', 'hammer', 'screwdriver', 'pliers', 'measuring_tape')
+
+
+@dataclass
+class DropOff:
+    """Where a tool is released: x, y and the height of the surface it lands on (base_link)."""
+
+    x: float
+    y: float
+    floor_z: float       # the bin floor, or the table for a place_<tool> spot
+    is_bin: bool
 
 
 class PickAndPlace(Node):
@@ -49,6 +66,11 @@ class PickAndPlace(Node):
             return self.declare_parameter(name, default).value
 
         self.tools_to_pick = [t for t in param('tools_to_pick', list(TOOLS))]
+        unknown = [t for t in self.tools_to_pick if t not in TOOLS]
+        if unknown:
+            self.get_logger().warn(f'Ignoring unknown tools_to_pick entries {unknown}: '
+                                   f'expected names from {TOOLS}')
+            self.tools_to_pick = [t for t in self.tools_to_pick if t in TOOLS]
         # false: wait for a /pick_request instead of moving as soon as everything is up
         self.auto_start = bool(param('auto_start', False))
         self.dry_run = bool(param('dry_run', False))
@@ -58,9 +80,25 @@ class PickAndPlace(Node):
             'shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
             'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']))
         self.observe_joints = [float(v) for v in param('observe_joints', [0.0] * 6)]
-        self.place = {t: [float(v) for v in param(f'place_{t}', d)]
-                      for t, d in zip(TOOLS, ([0.35, 0.45], [0.45, 0.45], [0.55, 0.45]))}
+        # Optional fixed drop-off [x, y] per tool, only used when its bin has not been located.
+        # NaN = not set (an empty list default would make ROS read the parameter as bytes).
+        self.place = {}
+        for t in TOOLS:
+            spot = [float(v) for v in param(f'place_{t}', [float('nan')] * 2)]
+            if len(spot) == 2 and not any(math.isnan(v) for v in spot):
+                self.place[t] = spot
         self.place_drop_height = float(param('place_drop_height', 0.01))
+
+        # drop-offs from the ArUco-tag bins (TF frames bin_<tool> from perception's bin_localizer)
+        self.use_bin_frames = bool(param('use_bin_frames', True))
+        self.bin_frame_prefix = str(param('bin_frame_prefix', 'bin_'))
+        self.bin_frame_max_age = float(param('bin_frame_max_age', 2.0))
+        self.bin_lock_service = str(param('bin_lock_service', '/bin_localizer/lock_bins'))
+        self.bin_clearance_height = float(param('bin_clearance_height', 0.10))
+        self.bin_z_tolerance = float(param('bin_z_tolerance', 0.15))
+        self.bin_check_collisions = bool(param('bin_check_collisions', False))
+        self.bin_wait_sec = float(param('bin_wait_sec', 10.0))
+        self._bins_locked = False
         self.detections_to_average = int(param('detections_to_average', 3))
         self.detection_timeout = float(param('detection_timeout', 15.0))
         self.settle_sec = float(param('settle_sec', 1.0))
@@ -87,6 +125,10 @@ class PickAndPlace(Node):
         self._det_lock = threading.Lock()
         self.requests = queue.Queue()
         cb = ReentrantCallbackGroup()
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.lock_cli = (self.create_client(SetBool, self.bin_lock_service, callback_group=cb)
+                         if self.use_bin_frames and self.bin_lock_service else None)
         self.create_subscription(String, '/tool_detections', self.on_detections, 5,
                                  callback_group=cb)
         self.create_subscription(String, '/pick_request', self.on_request, 5,
@@ -164,21 +206,42 @@ class PickAndPlace(Node):
         if tool is None:
             self.status(f'{label}: not seen in {self.detection_timeout:.0f} s')
             return False
+        self._prepare_bins(label)
 
         plan = plan_grasp(tool, self.grasp_cfg)
         for w in plan.warnings:
             self.get_logger().warn(f'{label}: {w}')
-        if not self._in_reach(plan.x, plan.y) or not self._in_reach(*self.place[label]):
-            self.status(f'{label}: grasp or drop-off point outside reach_box')
+        if not self._in_reach(plan.x, plan.y):
+            self.status(f'{label}: grasp point outside reach_box')
             return False
+
+        # find where it goes BEFORE touching it, so a missing bin never leaves us holding a tool
+        drop = self._drop_off(label, plan)
+        if drop is None:
+            return False
+        fingertip_offset = plan.fingertip_above_table + self.grasp_cfg.gripper_length
+        # the tool's bottom is fingertip_above_table below the fingertips (it sat on the table)
+        place_wrist_z = drop.floor_z + self.place_drop_height + fingertip_offset
+        if drop.is_bin:
+            hover_wrist_z = drop.floor_z + self.bin_clearance_height + fingertip_offset
+            transit_wrist_z = max(plan.lift_wrist_z, hover_wrist_z)
+        else:
+            transit_wrist_z = plan.lift_wrist_z
+        # straight moves into a bin only check collisions if the bin is in the planning scene
+        drop_collisions = self.bin_check_collisions if drop.is_bin else False
+        where = f'bin_{label}' if drop.is_bin else f'place_{label}'
         self.get_logger().info(
             f'{label}: grasp at ({plan.x:.3f}, {plan.y:.3f}, {plan.fingertip_z:.3f}), '
-            f'tool yaw {math.degrees(plan.tool_yaw):.0f} deg')
+            f'tool yaw {math.degrees(plan.tool_yaw):.0f} deg, drop-off {where} at '
+            f'({drop.x:.3f}, {drop.y:.3f}), floor z {drop.floor_z:.3f}')
 
         # of the two equivalent gripper yaws, use the one closest to the current wrist
         quat = self._best_orientation(plan.x, plan.y, plan.pre_grasp_wrist_z, plan.gripper_yaws)
         if quat is None:
             self.status(f'{label}: no IK solution above the tool')
+            return False
+        if self._best_orientation(drop.x, drop.y, transit_wrist_z, plan.gripper_yaws) is None:
+            self.status(f'{label}: no IK solution above its drop-off, not picking it up')
             return False
         mk = self.planner.make_pose
 
@@ -197,11 +260,9 @@ class PickAndPlace(Node):
         if not self._run_steps(label, steps):
             return False
 
-        # put it down at the same fingertip height above the table it was picked at
-        px, py = self.place[label]
-        place_wrist_z = (plan.table_z + plan.fingertip_above_table + self.place_drop_height
-                         + self.grasp_cfg.gripper_length)
-        place_quat = self._best_orientation(px, py, plan.lift_wrist_z, plan.gripper_yaws)
+        # carry it over the drop-off, lower it, let go. Same gripper yaw choices as for the pick,
+        # so the tool keeps the orientation it had on the table.
+        place_quat = self._best_orientation(drop.x, drop.y, transit_wrist_z, plan.gripper_yaws)
         if place_quat is None:
             self.status(f'{label}: no IK solution above the drop-off spot, still holding it')
             return False
@@ -209,15 +270,98 @@ class PickAndPlace(Node):
         self.status(f'{label}: placing')
         steps = [
             ('move to drop-off', lambda: self.planner.move_to_pose(
-                mk(px, py, plan.lift_wrist_z, place_quat))),
+                mk(drop.x, drop.y, transit_wrist_z, place_quat))),
             ('go down', lambda: self.planner.move_linear(
-                mk(px, py, place_wrist_z, place_quat), avoid_collisions=False)),
+                mk(drop.x, drop.y, place_wrist_z, place_quat),
+                avoid_collisions=drop_collisions)),
             ('open gripper', self.gripper.open),
             ('go up', lambda: self.planner.move_linear(
-                mk(px, py, plan.lift_wrist_z, place_quat), avoid_collisions=False)),
+                mk(drop.x, drop.y, transit_wrist_z, place_quat),
+                avoid_collisions=drop_collisions)),
             ('return to observe pose', lambda: self.planner.move_to_joints(self.observe)),
         ]
         return self._run_steps(label, steps)
+
+    # ------------------------------------------------------------------ bins
+
+    def _bin_position(self, label):
+        """(x, y, z) of the bin_<label> frame in base_link, or None if missing or stale."""
+        frame = f'{self.bin_frame_prefix}{label}'
+        try:
+            tf = self.tf_buffer.lookup_transform(self.planner.base_frame, frame, Time())
+        except TransformException:
+            return None
+        age = (self.get_clock().now() - Time.from_msg(tf.header.stamp)).nanoseconds * 1e-9
+        if age > self.bin_frame_max_age:
+            return None  # bin_localizer stopped publishing it
+        t = tf.transform.translation
+        return t.x, t.y, t.z
+
+    def _prepare_bins(self, label):
+        """Wait for the bins to be located (first pick) and then lock them in place."""
+        if not self.use_bin_frames or self._bins_locked:
+            return
+        deadline = time.time() + self.bin_wait_sec
+        while self._bin_position(label) is None and time.time() < deadline and rclpy.ok():
+            time.sleep(0.2)
+        missing = [t for t in self.tools_to_pick if self._bin_position(t) is None]
+        if missing:
+            # keep observing: bin_localizer keeps refining them and we try to lock on a later pick
+            self.get_logger().warn(
+                f'No bin frame yet for {missing}: not locking the bin poses '
+                '(is every tag visible from the observe pose?)')
+            return
+        self._lock_bins()
+
+    def _lock_bins(self):
+        """Call bin_localizer's lock service so the bin poses stop updating."""
+        if self.dry_run or self.lock_cli is None:
+            return
+        if not self.lock_cli.wait_for_service(timeout_sec=2.0):
+            self.get_logger().warn(f'{self.bin_lock_service} not available, bins stay unlocked')
+            return
+        request = SetBool.Request()
+        request.data = True
+        future = self.lock_cli.call_async(request)
+        deadline = time.time() + 5.0
+        while not future.done() and time.time() < deadline:
+            time.sleep(0.01)
+        try:
+            result = future.result() if future.done() else None
+        except Exception as ex:  # service died, etc.
+            self.get_logger().error(f'Locking the bins failed: {ex}')
+            return
+        if result is not None and result.success:
+            self._bins_locked = True
+            self.get_logger().info('Bin poses locked')
+        else:
+            self.get_logger().warn('Could not lock the bin poses, they stay unlocked')
+
+    def _drop_off(self, label, plan):
+        """Where ``label`` goes: its bin frame if located, else place_<label>. None = skip it."""
+        if self.use_bin_frames:
+            pos = self._bin_position(label)
+            if pos is not None:
+                bx, by, bz = pos
+                if abs(bz - plan.table_z) > self.bin_z_tolerance:
+                    self.status(
+                        f'{label}: bin frame z={bz:.3f} is {abs(bz - plan.table_z) * 100:.0f} cm '
+                        f'from the table (z={plan.table_z:.3f}): check its tag and offset_xyz')
+                    return None
+                if not self._in_reach(bx, by):
+                    self.status(f'{label}: its bin ({bx:.2f}, {by:.2f}) is outside reach_box')
+                    return None
+                return DropOff(bx, by, bz, True)
+        if label in self.place:
+            px, py = self.place[label]
+            if not self._in_reach(px, py):
+                self.status(f'{label}: place_{label} is outside reach_box')
+                return None
+            self.get_logger().warn(f'{label}: bin not located, using place_{label} instead')
+            return DropOff(px, py, plan.table_z, False)
+        why = 'its bin has not been located' if self.use_bin_frames else 'bin frames are off'
+        self.status(f'{label}: {why} and there is no place_{label}, skipping it')
+        return None
 
     def _run_steps(self, label, steps):
         for name, step in steps:
