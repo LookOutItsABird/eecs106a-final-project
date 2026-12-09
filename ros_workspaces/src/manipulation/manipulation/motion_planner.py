@@ -49,7 +49,8 @@ class MotionPlanner:
             GetCartesianPath, '/compute_cartesian_path', callback_group=cb)
         self.switch_cli = node.create_client(
             SwitchController, '/controller_manager/switch_controller', callback_group=cb)
-        self.exec_ac = ActionClient(
+        # In a dry run the trajectory action client is never created, so nothing can be sent.
+        self.exec_ac = None if dry_run else ActionClient(
             node, FollowJointTrajectory, f'/{controller}/follow_joint_trajectory',
             callback_group=cb)
 
@@ -185,7 +186,7 @@ class MotionPlanner:
         if not jt.points:
             return True
         duration = _to_sec(jt.points[-1].time_from_start)
-        if self.dry_run:
+        if self.dry_run or self.exec_ac is None:
             self.log.info(f'[dry run] would execute a {duration:.1f} s trajectory')
             return True
         goal = FollowJointTrajectory.Goal()

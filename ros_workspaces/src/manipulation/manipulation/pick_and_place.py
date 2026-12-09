@@ -44,6 +44,18 @@ from manipulation.gripper_controller import GripperController
 from manipulation.motion_planner import joint_distance, MotionPlanner
 
 # Must match CLASS_NAMES in perception/tool_classes.py and the bins in perception/config/bins.yaml
+def _parse_bool(value):
+    """True/False from a bool or a 'true'/'false'-like string, None if it is neither."""
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ('true', '1', 'yes', 'on'):
+        return True
+    if text in ('false', '0', 'no', 'off'):
+        return False
+    return None
+
+
 TOOLS = ('hex_key', 'hammer', 'screwdriver', 'pliers', 'measuring_tape')
 
 
@@ -73,7 +85,13 @@ class PickAndPlace(Node):
             self.tools_to_pick = [t for t in self.tools_to_pick if t in TOOLS]
         # false: wait for a /pick_request instead of moving as soon as everything is up
         self.auto_start = bool(param('auto_start', False))
-        self.dry_run = bool(param('dry_run', False))
+        # Parsed strictly: a launch argument can arrive as a string ('true', 'false', ''), and
+        # bool('false') is True / bool('') is False. Anything unrecognized refuses to start.
+        raw_dry_run = param('dry_run', False)
+        self.dry_run = _parse_bool(raw_dry_run)
+        if self.dry_run is None:
+            raise ValueError(f'dry_run must be true or false, got {raw_dry_run!r}')
+        self.get_logger().warn(f'dry_run = {self.dry_run} (raw value {raw_dry_run!r})')
         # observe pose: 6 joint angles in the order of observe_joint_names. All zeros = use the
         # pose the arm is in when this node starts (free-drive it there first, as in Lab 5).
         self.observe_joint_names = list(param('observe_joint_names', [
