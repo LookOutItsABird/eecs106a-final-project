@@ -2,17 +2,38 @@ pick_and_place:
   ros__parameters:
     dry_run: false              # true = plan everything, move nothing
     auto_start: false           # false = wait for: ros2 topic pub --once /pick_request std_msgs/String "{data: all}"
-    tools_to_pick: [wrench, hex_key, bolt]
+    # EDIT: list the tools you trained (names from perception/tool_classes.py).
+    # Every tool here needs an AR-tag bin (bins.yaml) or a place_<tool> fallback below.
+    tools_to_pick: [hammer, hex_key, screwdriver, measuring_tape, pliers]
 
-    # Where to put each tool down: [x, y] in base_link (m). The table height is taken from
+    # ---- where each tool goes
+    # With use_bin_frames: true the target is the bin_<tool> TF frame that perception's
+    # bin_localizer builds from the AR tags. The place_* spots below are then only a fallback
+    # for a tool whose bin has not been located. Add place_<tool> for any tool you want a
+    # fallback for; a tool with neither a bin frame nor a place_<tool> is skipped.
+    use_bin_frames: true
+    bin_frame_prefix: bin_
+    bin_frame_max_age: 2.0      # ignore a bin frame older than this (s): bin_localizer stopped
+    bin_lock_service: /bin_localizer/lock_bins   # called with true after the observe step; "" = don't
+    bin_clearance_height: 0.10  # the bottom of the held tool hovers this far above the bin floor
+                                # before lowering (m): must be more than the bin wall height
+    bin_z_tolerance: 0.15       # refuse a bin whose frame z is more than this from the table z (m):
+                                # catches a bad tag pose before the gripper is sent into the table
+    bin_check_collisions: false # true once the bins are in obstacles.yaml: the straight moves
+                                # into and out of a bin then check for collisions with its walls
+
+    # Fixed fallback spots: [x, y] in base_link (m). The table height is taken from
     # perception. MEASURE THESE on your table and check they're inside reach_box.
     place_wrench: [0.35, 0.45]
     place_hex_key: [0.45, 0.45]
     place_bolt: [0.55, 0.45]
-    place_drop_height: 0.01     # release the tool this far above where it would touch the table
+    # Release the tool this far above where it would touch down: above the table for the
+    # place_* spots, above the bin frame (the bin floor) for AR-tag bins.
+    place_drop_height: 0.01
 
     # Observe pose: all zeros = wherever the arm is when the node starts (free-drive it to a
-    # spot where the camera sees the whole table, like Lab 5). Or fill in 6 joint angles (rad).
+    # spot where the camera sees the whole table AND every bin tag, like Lab 5). Or fill in
+    # 6 joint angles (rad).
     observe_joint_names: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint,
                           wrist_1_joint, wrist_2_joint, wrist_3_joint]
     observe_joints: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
