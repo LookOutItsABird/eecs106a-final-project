@@ -10,7 +10,7 @@ detect_tools:
     # ---- detector
     # Path to weights from training/train.py (copied to training/weights/tools_best.pt).
     # Leave empty to use zero-shot YOLO-World with world_prompts instead.
-    detector_weights: ""
+    detector_weights: "/home/cc/ee106a/fa26/class/ee106a-agp/eecs106a-final-project/ros_workspaces/training/weights/tools_best.pt"
     world_model: yolov8s-worldv2.pt
     # label:prompt pairs, one or more prompts per label. Labels must be in tool_classes.py.
     # (This list overrides DEFAULT_WORLD_PROMPTS in tool_classes.py: keep the two in sync,
