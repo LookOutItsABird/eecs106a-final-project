@@ -3,7 +3,7 @@
 Input: one entry of perception's /tool_detections JSON (all in base_link):
     label, x, y, z, yaw, length, width, height, table_z, elongation, ...
     The tool frame has z up and x along the tool, pointing toward its wider end
-    (wrench head / hex key bend / screwdriver handle).
+    (hex key bend / hammer head / screwdriver handle).
 
 Output: a GraspPlan with
     - the fingertip point to grasp (shifted along the tool from its centroid, see GRASP_OFFSETS)
@@ -23,13 +23,13 @@ from dataclasses import dataclass, field
 import numpy as np
 
 # Where to grab each tool, along its x axis, as a fraction of its length from the centroid.
-# Negative = away from the wide end, i.e. on the wrench handle / long arm of the hex key / bolt
-# shaft. A tool that is not listed here is grabbed at its centroid, and only the tools listed
+# Negative = away from the wide end, i.e. on the hammer handle / long arm of the hex key.
+# A tool that is not listed here is grabbed at its centroid, and only the tools listed
 # here can be tuned from grasp_planning.yaml (grasp_offset_<tool>). Tune these on the real tools.
 DEFAULT_GRASP_OFFSETS = {
-    'hammer': -0.20,
     'hex_key': -0.15,
-    'bolt': -0.10,
+    # the hammer head is wider than the gripper opens: grab the handle (x points to the head)
+    'hammer': -0.20,
     # the mask centroid of a screwdriver already sits on its bulky handle: grab there
     'screwdriver': 0.0,
     # pliers: grab at the pivot, which is near the centroid
@@ -109,7 +109,8 @@ def plan_grasp(tool, cfg=None):
         if max(length, width) * math.sqrt(2.0) > cfg.max_grasp_width:
             warnings.append(
                 f'{label} may not fit the gripper if the yaw is off '
-                f'({max(length, width) * 100:.1f} cm across, opening {cfg.max_grasp_width * 100:.1f} cm)')
+                f'({max(length, width) * 100:.1f} cm across, '
+                f'opening {cfg.max_grasp_width * 100:.1f} cm)')
     gx = float(tool['x']) + offset * math.cos(yaw)
     gy = float(tool['y']) + offset * math.sin(yaw)
 
