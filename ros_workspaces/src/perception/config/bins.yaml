@@ -1,32 +1,43 @@
-# Parameters for bin_localizer (perception/bin_localizer.py)
+# One ArUco tag per bin. Loaded by two nodes, each reads its own section:
+#   aruco_detector  finds the tags in the color image -> TF frames ar_marker_<id>
+#   bin_localizer   ar_marker_<id> + offset below      -> TF frames bin_<tool>
+# pick_and_place then drops each tool at the bin_<tool> frame.
+
+aruco_detector:
+  ros__parameters:
+    dictionary: DICT_4X4_50     # EDIT: the dictionary the tags were printed from
+    marker_length_m: 0.08       # EDIT: side of the BLACK square, measured on the printed tag (m)
+
 bin_localizer:
   ros__parameters:
-    # Name of the TF frame the tag detector publishes is <tag_frame_prefix><tag id>.
-    # ar_track_alvar uses "ar_marker_"; check yours with `ros2 run tf2_tools view_frames`.
-    tag_frame_prefix: 'ar_marker_'
-    bin_frame_prefix: 'bin_'        # published frames are bin_wrench, bin_hex_key, ...
-    base_frame: 'base_link'
+    base_frame: base_link
+    tag_frame_prefix: ar_marker_
+    bin_frame_prefix: bin_
+    frames_to_average: 20       # samples averaged per bin
+    min_samples: 5              # a bin is "located" after this many good samples
+    outlier_threshold_m: 0.03   # samples farther than this from the median are dropped
+    flatten_to_yaw: true        # use only the tag's heading (the bin frame's z is always up)
 
-    frames_to_average: 20           # size of the rolling window of tag samples
-    min_samples: 5                  # samples needed before a bin counts as located
-    outlier_threshold_m: 0.03       # drop samples farther than this from the median
-    max_sample_age_s: 1.0           # ignore tag poses older than this
-    max_tag_age_s: 600.0            # drop a bin if its tag was not refreshed in this long
-                                    # (0 = never; never applied while locked)
-    flatten_to_yaw: true            # bin frame keeps only the tag's yaw (z up)
-    update_rate_hz: 10.0
-    publish_rate_hz: 10.0
-
-    # offset_xyz is in the flat tag frame: origin at the tag, x along the tag's x axis,
-    # z up, y = z cross x. It moves the frame from the tag to the middle of the bin (m).
-    # Use floats ([0.0, 0.1, 0.0]), not a mix of ints and floats.
+    # tag_id: the id printed in the tag (must be unique per bin).
+    # offset_xyz: from the CENTER OF THE TAG to the CENTER OF THE BIN FLOOR, in meters, in the
+    #   "flat tag frame": x along the tag's x axis (to the right as you look at the tag), z UP,
+    #   y = z cross x. pick_and_place releases the tool just above this point, so z must reach
+    #   from the tag down to the floor of the bin (negative if the tag is above the floor).
+    #   A tag lying flat on the table next to the bin and one on the bin's wall need different
+    #   offsets: measure it, then check the bin_<tool> frame in RViz (Fixed Frame base_link).
     bins:
-      wrench:
-        tag_id: 0
-        offset_xyz: [0.0, 0.10, 0.0]
       hex_key:
+        tag_id: 0
+        offset_xyz: [0.0, 0.0, 0.0]    # EDIT
+      hammer:
         tag_id: 1
-        offset_xyz: [0.0, 0.10, 0.0]
-      bolt:
+        offset_xyz: [0.0, 0.0, 0.0]    # EDIT
+      screwdriver:
         tag_id: 2
-        offset_xyz: [0.0, 0.10, 0.0]
+        offset_xyz: [0.0, 0.0, 0.0]    # EDIT
+      pliers:
+        tag_id: 3
+        offset_xyz: [0.0, 0.0, 0.0]    # EDIT
+      measuring_tape:
+        tag_id: 4
+        offset_xyz: [0.0, 0.0, 0.0]    # EDIT
