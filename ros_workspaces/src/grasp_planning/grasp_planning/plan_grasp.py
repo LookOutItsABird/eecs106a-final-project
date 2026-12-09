@@ -38,6 +38,11 @@ DEFAULT_GRASP_OFFSETS = {
     'measuring_tape': 0.0,
 }
 
+# Vertical nudge of the fingertips for each tool, in meters, added to the default grasp
+# height (halfway up the tool). Positive = grab higher, negative = lower. The result is still
+# never below min_fingertip_above_table. Tunable as grasp_z_offset_<tool> in grasp_planning.yaml.
+DEFAULT_GRASP_Z_OFFSETS = {label: 0.0 for label in DEFAULT_GRASP_OFFSETS}
+
 
 @dataclass
 class GraspConfig:
@@ -55,6 +60,7 @@ class GraspConfig:
     # widest thing the open gripper can fit around, used only for a warning
     max_grasp_width: float = 0.085
     grasp_offsets: dict = field(default_factory=lambda: dict(DEFAULT_GRASP_OFFSETS))
+    grasp_z_offsets: dict = field(default_factory=lambda: dict(DEFAULT_GRASP_Z_OFFSETS))
 
 
 @dataclass
@@ -114,8 +120,9 @@ def plan_grasp(tool, cfg=None):
     gx = float(tool['x']) + offset * math.cos(yaw)
     gy = float(tool['y']) + offset * math.sin(yaw)
 
-    # fingertips halfway up the tool, but not into the table
-    fingertip_above_table = max(height / 2.0, cfg.min_fingertip_above_table)
+    # fingertips halfway up the tool (plus the per-tool z offset), but not into the table
+    z_offset = cfg.grasp_z_offsets.get(label, 0.0)
+    fingertip_above_table = max(height / 2.0 + z_offset, cfg.min_fingertip_above_table)
     fingertip_z = table_z + fingertip_above_table
 
     # fingers close across the tool (along the tool's y axis)
@@ -125,7 +132,8 @@ def plan_grasp(tool, cfg=None):
     if width > cfg.max_grasp_width:
         warnings.append(f'{label} looks {width * 100:.1f} cm wide, wider than the gripper')
 
-    top_z = table_z + height
+    # pre-grasp starts above the tool, or above the grasp point if the z offset puts it higher
+    top_z = max(table_z + height, fingertip_z)
     return GraspPlan(
         label=label,
         x=gx,
@@ -175,6 +183,8 @@ def grasp_config_from_node(node):
 
     offsets = {label: float(p(f'grasp_offset_{label}', off))
                for label, off in DEFAULT_GRASP_OFFSETS.items()}
+    z_offsets = {label: float(p(f'grasp_z_offset_{label}', off))
+                 for label, off in DEFAULT_GRASP_Z_OFFSETS.items()}
     return GraspConfig(
         gripper_length=float(p('gripper_length', d.gripper_length)),
         pre_grasp_clearance=float(p('pre_grasp_clearance', d.pre_grasp_clearance)),
@@ -184,6 +194,7 @@ def grasp_config_from_node(node):
         finger_yaw_offset=float(p('finger_yaw_offset', d.finger_yaw_offset)),
         max_grasp_width=float(p('max_grasp_width', d.max_grasp_width)),
         grasp_offsets=offsets,
+        grasp_z_offsets=z_offsets,
     )
 
 
