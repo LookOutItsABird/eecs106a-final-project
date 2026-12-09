@@ -5,8 +5,8 @@
 
 aruco_detector:
   ros__parameters:
-    dictionary: DICT_4X4_50     # EDIT: the dictionary the tags were printed from
-    marker_length_m: 0.08       # EDIT: side of the BLACK square, measured on the printed tag (m)
+    dictionary: DICT_APRILTAG_16h5   # AprilTag 16h5: 4x4 data grid, ids 0 to 29
+    marker_length_m: 0.05            # EDIT: measure the printed black square
 
 bin_localizer:
   ros__parameters:
