@@ -2,5 +2,12 @@ train: images/train
 val: images/val
 test: images/test
 
-nc: 1
-names: ['hammer']
+nc: 5
+names: ['hammer', 'hex_key', 'measuring_tape', 'pliers', 'screwdriver']
+
+roboflow:
+  workspace: tweak3
+  project: tweak4
+  version: 1
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/tweak3/tweak4/dataset/1
