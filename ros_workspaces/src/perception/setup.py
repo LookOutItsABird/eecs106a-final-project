@@ -29,6 +29,7 @@ setup(
             'bin_localizer = perception.bin_localizer:main',
             'capture_images = perception.capture_images:main',
             'camera_tf = perception.camera_tf:main',
+            'aruco_detector = perception.aruco_detector:main',
         ],  # entrypoints allow you to execute commands via the terminal without the file path!
     },
 )
