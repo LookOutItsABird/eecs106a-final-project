@@ -10,9 +10,11 @@ import numpy as np
 
 # BGR for OpenCV
 CLASS_COLORS_BGR = {
-    'wrench': (60, 180, 255),   # orange
-    'hex_key': (255, 120, 40),  # blue
-    'bolt': (80, 220, 80),      # green
+    'hex_key': (255, 120, 40),         # blue
+    'hammer': (60, 60, 255),           # red
+    'screwdriver': (80, 220, 80),      # green
+    'pliers': (60, 180, 255),          # orange
+    'measuring_tape': (200, 80, 200),  # purple
 }
 DEFAULT_COLOR_BGR = (200, 200, 200)
 
