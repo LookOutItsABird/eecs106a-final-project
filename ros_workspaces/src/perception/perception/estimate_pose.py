@@ -3,9 +3,11 @@
 The tool's frame (published as a TF frame and as a PoseStamped in base_link):
   - origin: centroid of the tool's footprint, halfway up the tool
   - x axis: along the tool's long axis, pointing toward its WIDER end
-        wrench  -> toward the (bigger) head
-        hex_key -> toward the bend / short arm of the L
-        bolt    -> toward the head
+        hex_key        -> toward the bend / short arm of the L
+        hammer         -> toward the head
+        screwdriver    -> toward the handle
+        pliers         -> toward the wider end (jaws or handles; grasped at the pivot anyway)
+        measuring_tape -> arbitrary: nearly square from above (elongation near 1)
   - z axis: straight up (same as base_link z)
   - y axis: z cross x
 
@@ -18,10 +20,13 @@ import numpy as np
 
 # Used when the depth camera can't see the tool well enough to measure its height
 # (shiny metal often gives holes in the depth image). Measure your tools and update these.
+# These are estimates for typical tools lying flat: measure yours (thickness at the tallest part).
 NOMINAL_HEIGHTS = {
-    'wrench': 0.008,
     'hex_key': 0.006,
-    'bolt': 0.010,
+    'hammer': 0.030,
+    'screwdriver': 0.025,
+    'pliers': 0.020,
+    'measuring_tape': 0.045,
 }
 DEFAULT_NOMINAL_HEIGHT = 0.008
 
@@ -38,7 +43,7 @@ class ToolPose:
     width: float        # m, extent along the tool's y axis
     height: float       # m, top of tool minus table
     table_z: float      # m, table height under the tool
-    elongation: float   # length / width; near 1 means yaw is unreliable (e.g. a bolt on end)
+    elongation: float   # length / width; near 1 means yaw is unreliable (e.g. a measuring tape)
     height_measured: bool  # False if NOMINAL_HEIGHTS was used
 
     @property
@@ -80,7 +85,7 @@ def estimate_planar_pose(footprint_xy, table_z, height, label, confidence=1.0,
     """Fit a planar pose to the (N, 2) base-frame XY footprint of a tool. Returns ToolPose or None.
 
     Uses PCA: the eigenvector with the largest eigenvalue of the footprint covariance is the
-    long axis. A wrench head, bolt head or the short arm of a hex key pulls that axis sideways,
+    long axis. A hammer head, pliers jaws or the short arm of a hex key pull that axis sideways,
     so we refit using only the points close to the first axis (the handle / shaft / long arm).
     PCA can't tell the two ends apart, so we compare how wide the footprint is in the first and
     last ``end_fraction`` of the length and point x toward the wider end.
