@@ -8,8 +8,11 @@
     lift_height: 0.12                # fingertips this far above the table while carrying
     finger_yaw_offset: 0.0           # rad; 1.5708 if the fingers close along wrist_3 x
     max_grasp_width: 0.085
-    # where to grab, as a fraction of tool length from its centroid along the tool's x axis
-    # (x points to the wide end, so negative = handle / long arm / shaft)
-    grasp_offset_wrench: -0.20
+    # where to grab each tool, as a fraction of tool length from its centroid along the tool's x axis
+    # (x points to the wide end, so negative = handle / long arm / shaft). Only tools listed in
+    # DEFAULT_GRASP_OFFSETS in plan_grasp.py can be tuned here.
     grasp_offset_hex_key: -0.15
-    grasp_offset_bolt: -0.10
+    grasp_offset_hammer: -0.20       # x points to the head, so negative = onto the handle
+    grasp_offset_screwdriver: 0.0    # centroid already sits on the bulky handle
+    grasp_offset_pliers: 0.0         # grab at the pivot
+    grasp_offset_measuring_tape: 0.0 # nearly square from above: always the middle
