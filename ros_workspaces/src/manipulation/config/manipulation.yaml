@@ -2,8 +2,8 @@ pick_and_place:
   ros__parameters:
     dry_run: false              # true = plan everything, move nothing
     auto_start: false           # false = wait for: ros2 topic pub --once /pick_request std_msgs/String "{data: all}"
-    # EDIT: list the tools you trained (names from perception/tool_classes.py).
-    # Every tool here needs an AR-tag bin (bins.yaml) or a place_<tool> fallback below.
+    # The tools to pick, in this order for "all" (names from perception/tool_classes.py).
+    # Every tool here needs an AR-tag bin (perception/config/bins.yaml) or a place_<tool> fallback.
     tools_to_pick: [hammer, hex_key, screwdriver, measuring_tape, pliers]
 
     # ---- where each tool goes
@@ -21,12 +21,20 @@ pick_and_place:
                                 # catches a bad tag pose before the gripper is sent into the table
     bin_check_collisions: false # true once the bins are in obstacles.yaml: the straight moves
                                 # into and out of a bin then check for collisions with its walls
+    bin_wait_sec: 10.0          # on the first pick, wait this long for the bin frames to appear;
+                                # bin_lock_service is called once every tool's bin is located
 
-    # Fixed fallback spots: [x, y] in base_link (m). The table height is taken from
-    # perception. MEASURE THESE on your table and check they're inside reach_box.
-    place_wrench: [0.35, 0.45]
-    place_hex_key: [0.45, 0.45]
-    place_bolt: [0.55, 0.45]
+    # Fixed fallback spots: [x, y] in base_link (m), used only when a tool's bin has not been
+    # located. All 5 tools have an AR-tag bin, so these are OFF: a tool whose bin is not located
+    # is skipped instead of being dropped at a spot nobody measured. To enable one, MEASURE the
+    # spot on your table, check it is inside reach_box, and uncomment it. The table height is
+    # taken from perception.
+    # place_hex_key: [0.35, 0.45]
+    # place_hammer: [0.45, 0.45]
+    # place_screwdriver: [0.55, 0.45]
+    # place_pliers: [0.35, 0.55]
+    # place_measuring_tape: [0.45, 0.55]
+
     # Release the tool this far above where it would touch down: above the table for the
     # place_* spots, above the bin frame (the bin floor) for AR-tag bins.
     place_drop_height: 0.01
