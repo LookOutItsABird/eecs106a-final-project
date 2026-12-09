@@ -102,7 +102,7 @@ class PickAndPlace(Node):
         self.detections_to_average = int(param('detections_to_average', 3))
         self.detection_timeout = float(param('detection_timeout', 15.0))
         self.settle_sec = float(param('settle_sec', 1.0))
-        self.min_confidence = float(param('min_confidence', 0.6))
+        self.min_confidence = float(param('min_confidence', 0.7))
         # safety box for the fingertip target in base_link: [x_min, x_max, y_min, y_max]
         self.reach_box = [float(v) for v in param('reach_box', [-0.9, 0.9, -0.9, 0.9])]
 
