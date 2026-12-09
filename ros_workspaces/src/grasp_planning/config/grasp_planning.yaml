@@ -15,4 +15,4 @@
     grasp_offset_hammer: -0.20       # x points to the head, so negative = onto the handle
     grasp_offset_screwdriver: 0.0    # centroid already sits on the bulky handle
     grasp_offset_pliers: -0.1       # grab at the pivot
-    grasp_offset_measuring_tape: 0.25 # nearly square from above: always the middle
+    grasp_offset_measuring_tape: -0.1 # nearly square from above: always the middle
