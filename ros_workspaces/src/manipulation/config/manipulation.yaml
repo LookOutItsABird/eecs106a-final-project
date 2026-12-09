@@ -13,7 +13,7 @@ pick_and_place:
     # fallback for; a tool with neither a bin frame nor a place_<tool> is skipped.
     use_bin_frames: true
     bin_frame_prefix: bin_
-    bin_frame_max_age: 2.0      # ignore a bin frame older than this (s): bin_localizer stopped
+    bin_frame_max_age: 30.0      # ignore a bin frame older than this (s): bin_localizer stopped
     bin_lock_service: /bin_localizer/lock_bins   # called with true after the observe step; "" = don't
     bin_clearance_height: 0.10  # the bottom of the held tool hovers this far above the bin floor
                                 # before lowering (m): must be more than the bin wall height
