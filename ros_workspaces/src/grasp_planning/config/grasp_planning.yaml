@@ -2,7 +2,7 @@
 # (plan_grasp for RViz, and pick_and_place, which plans the real grasps).
 /**:
   ros__parameters:
-    gripper_length: 0.14         # wrist_3_link -> fingertips (m). Measure on your gripper!
+    gripper_length: 0.2         # wrist_3_link -> fingertips (m). Measure on your gripper!
     pre_grasp_clearance: 0.08        # fingertips start this far above the top of the tool
     min_fingertip_above_table: 0.004 # never go lower than this
     lift_height: 0.12                # fingertips this far above the table while carrying
@@ -22,5 +22,5 @@
     grasp_z_offset_hex_key: 0.0
     grasp_z_offset_hammer: 0.0
     grasp_z_offset_screwdriver: 0.0
-    grasp_z_offset_pliers: 0.0
+    grasp_z_offset_pliers: 0.1
     grasp_z_offset_measuring_tape: 0.0

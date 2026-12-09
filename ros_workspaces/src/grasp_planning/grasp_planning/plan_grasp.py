@@ -47,7 +47,7 @@ DEFAULT_GRASP_Z_OFFSETS = {label: 0.0 for label in DEFAULT_GRASP_OFFSETS}
 @dataclass
 class GraspConfig:
     # distance from wrist_3_link to the fingertips along the tool axis (Lab 5: 0.135, measure!)
-    gripper_length: float = 0.135
+    gripper_length: float = 0.2
     # fingertips start this far above the TOP of the tool before going down
     pre_grasp_clearance: float = 0.08
     # never put the fingertips closer than this to the table

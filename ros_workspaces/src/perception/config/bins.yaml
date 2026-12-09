@@ -33,7 +33,7 @@ bin_localizer:
         tag_id: 7
         offset_xyz: [0.0, 0.0, 0.0]    # EDIT
       screwdriver:
-        tag_id: 10
+        tag_id: 1
         offset_xyz: [0.0, 0.0, 0.0]    # EDIT
       pliers:
         tag_id: 8
