@@ -34,7 +34,7 @@ bin_localizer:
         offset_xyz: [0.0, -0.19, 0.01]    # EDIT
       screwdriver:
         tag_id: 3
-        offset_xyz: [0.0, 0.14, 0.01]    # EDIT
+        offset_xyz: [0.0, 0.15, 0.01]    # EDIT
       pliers:
         tag_id: 4
         offset_xyz: [0.0, 0.185, 0.01]    # EDIT

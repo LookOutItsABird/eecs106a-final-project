@@ -41,8 +41,8 @@ pick_and_place:
     place_drop_height_hammer: 0.015           # drops low near the bin floor / table
     place_drop_height_screwdriver: 0.085      # adjusts per Tupperware wall height (m)
     place_drop_height_pliers: 0.085
-    place_drop_height_measuring_tape: 0.065
-    place_drop_height_hex_key: 0.04
+    place_drop_height_measuring_tape: 0.055
+    place_drop_height_hex_key: 0.03
     # Optional manual override (m) if tool detection already reports the shifted head grasp point:
     hammer_head_shift_m: 0.0
 
@@ -62,7 +62,7 @@ pick_and_place:
     # motion
     velocity_scaling: 1.5
     acceleration_scaling: 1.6
-    planning_time: 5.0
+    planning_time: 2.0
     controller: scaled_joint_trajectory_controller
     reach_box: [-0.9, 0.9, -0.9, 0.9]   # fingertip x_min, x_max, y_min, y_max (base_link)
 
