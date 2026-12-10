@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>D.U.M.-E. III: Vision-Guided Tool Sorting with a UR7e | EECS/ME C106A</title>
+  <meta name="description" content="EECS/ME C106A final project: a UR7e arm with a wrist-mounted RealSense finds hand tools with YOLO + SAM 2 + depth, picks them top-down and sorts each into an AR-tagged bin.">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!--
+  HOW TO FINISH THIS PAGE
+  Every red dashed box (class="todo") and red inline note (class="todo-inline") marks material
+  only the team has: photos, videos, trial counts, bios. Search this file for "TODO" to find them all.
+  See docs/website/README.md for how to add media and publish with GitHub Pages.
+-->
+
+<nav class="nav" aria-label="Sections">
+  <div class="nav-inner">
+    <a class="brand" href="#top">D.U.M.-E. <span>III</span></a>
+    <ul>
+      <li><a class="link" href="#introduction">Introduction</a></li>
+      <li><a class="link" href="#design">Design</a></li>
+      <li><a class="link" href="#implementation">Implementation</a></li>
+      <li><a class="link" href="#results">Results</a></li>
+      <li><a class="link" href="#conclusion">Conclusion</a></li>
+      <li><a class="link" href="#team">Team</a></li>
+      <li><a class="link" href="#materials">Materials</a></li>
+    </ul>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="hero-inner">
+    <div>
+      <p class="eyebrow">EECS/ME C106A · Fall 2026 · Final Project</p>
+      <h1>D.U.M.-E. III</h1>
+      <p class="lead">A UR7e arm with a wrist-mounted depth camera that finds loose hand tools on a workbench, picks each one up and drops it into its own bin. It finds the tools with a trained YOLO detector, SAM&nbsp;2 segmentation and depth, and finds the bins from AR tags, so the drop-off spots follow the bins when someone moves them.</p>
+      <div class="btns">
+        <a class="btn primary" href="#results">Watch it work</a>
+        <a class="btn ghost" href="https://github.com/LookoutItsABird/eecs106a-final-project">Code on GitHub</a>
+      </div>
+      <p class="meta">Wilfred Gonzalez · Akira Murata · Zoe Petty · Amrik Verma</p>
+    </div>
+    <figure>
+      <!-- TODO: replace with a photo of the robot mid-grasp, e.g. assets/img/hero.jpg -->
+      <img src="assets/img/wrist_camera_view.jpg" alt="Top-down view from the wrist camera: a red-handled claw hammer lying on the wooden workbench">
+      <figcaption>What the robot sees from its observe pose: one frame from the wrist-mounted RealSense.</figcaption>
+    </figure>
+  </div>
+</header>
+
+<main>
+
+<!-- ============================================================ 1. INTRODUCTION -->
+<section class="top" id="introduction">
+  <div class="sec-num">01</div>
+  <h2>Introduction</h2>
+
+  <h3><span class="q">1a</span>End goal</h3>
+  <p>Our goal was a robot that tidies a workbench by itself. Five hand tools lie anywhere on the table, at any angle: a <b>hammer</b>, a <b>hex key</b>, a <b>screwdriver</b>, a pair of <b>pliers</b> and a <b>measuring tape</b>. Next to them sit five plastic bins, one per tool, each marked with an ArUco tag. After one command (<code>/pick_request all</code>), the arm should:</p>
+  <ol>
+    <li>look at the table from an overhead observe pose,</li>
+    <li>recognize each tool and work out its 3D position and heading from the camera alone,</li>
+    <li>plan and execute a collision-aware, top-down grasp suited to that tool's shape,</li>
+    <li>carry the tool to its bin, wherever the bin currently is, and release it inside,</li>
+    <li>repeat until every tool is put away, reporting progress on <code>/pick_status</code>.</li>
+  </ol>
+
+  <div class="tools">
+    <div class="tool"><b><span class="dot" style="background:#d93b4a"></span>Hammer</b>Long handle, heavy wide head that is wider than the gripper opens.</div>
+    <div class="tool"><b><span class="dot" style="background:#5b6b82"></span>Hex key</b>About 6&nbsp;mm thick, shiny metal, L-shaped. The hardest to see in depth.</div>
+    <div class="tool"><b><span class="dot" style="background:#2f6db5"></span>Screwdriver</b>Round shaft and a bulky handle that holds most of its area.</div>
+    <div class="tool"><b><span class="dot" style="background:#e8730c"></span>Pliers</b>Hinged, irregular outline. Grasped near the pivot.</div>
+    <div class="tool"><b><span class="dot" style="background:#c99a1d"></span>Measuring tape</b>About 4.5&nbsp;cm tall and nearly square from above, so it has no clear heading.</div>
+  </div>
+
+  <h3><span class="q">1b</span>Why it is interesting</h3>
+  <p>Picking up one known object at a known spot is a solved lab exercise. Doing it for several <i>different</i> objects, placed anywhere, with only a camera to tell you where they are, raises several harder problems:</p>
+  <div class="grid-2">
+    <div class="card blue">
+      <h4>Perception on hard objects</h4>
+      <p>Metal tools are shiny, and a RealSense returns holes or noise on them. A hex key is thinner than the depth noise. We had to localize tools to within a few millimeters even when the depth <i>on the tool</i> is unusable.</p>
+    </div>
+    <div class="card blue">
+      <h4>Orientation, not only position</h4>
+      <p>A parallel gripper has to close <i>across</i> a tool, so we need the tool's heading, and for asymmetric tools, which end is which. A hammer must be grabbed on the handle, not the head.</p>
+    </div>
+    <div class="card accent">
+      <h4>Tool-specific grasps</h4>
+      <p>The five tools need different grasp points and heights: 4&nbsp;mm above the table for the hex key, on the handle of the hammer, in the middle of the measuring tape. Each needs its own rule without a separate code path for each tool.</p>
+    </div>
+    <div class="card accent">
+      <h4>A workspace that changes</h4>
+      <p>Bins get moved. Instead of hard-coding drop-off coordinates, the robot finds each bin from its AR tag at run time and checks that the result makes sense before it moves there.</p>
+    </div>
+  </div>
+  <p>Tying these together also meant integrating several large systems: a deep-learning detector, a foundation segmentation model, depth geometry, TF, MoveIt&nbsp;2 and the UR driver. It had to run as one ROS&nbsp;2 pipeline that fails safely when any part of it misbehaves.</p>
+
+  <h3><span class="q">1c</span>Real-world applications</h3>
+  <ul>
+    <li><b>Workshop and factory tool cribs:</b> returning tools to shadow boards or drawers at the end of a shift, and spotting a missing tool.</li>
+    <li><b>Surgical instrument handling:</b> sorting instruments into trays after a procedure. These are shiny, thin metal objects with the same depth-sensing problems we faced.</li>
+    <li><b>Warehouse bin picking and kitting:</b> recognizing mixed parts and placing each in a kit or tote whose position is only roughly known.</li>
+    <li><b>Recycling and waste sorting:</b> classify, localize and drop each item into the correct stream.</li>
+    <li><b>Assistive and home robots:</b> tidying a workbench or kitchen counter, where objects and containers never sit in the same place twice.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 2. DESIGN -->
+<section class="top" id="design">
+  <div class="sec-num">02</div>
+  <h2>Design</h2>
+
+  <h3><span class="q">2a</span>Design criteria and desired functionality</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Criterion</th><th>What it means for us</th></tr></thead>
+      <tbody>
+        <tr><td><b>Recognition</b></td><td>Tell the five tool classes apart (especially hex key vs. other thin metal tools) and ignore everything else on the table.</td></tr>
+        <tr><td><b>Localization accuracy</b></td><td>Position and heading good enough for a parallel gripper with an 85&nbsp;mm opening. For a hex key that means a few millimeters and a few degrees.</td></tr>
+        <tr><td><b>Grasp success across shapes</b></td><td>Handle tools from 6&nbsp;mm to 45&nbsp;mm tall without the fingers hitting the table or slipping off a wide end.</td></tr>
+        <tr><td><b>Correct placement</b></td><td>Every tool ends up in <i>its</i> bin, and still does after the bins have been moved.</td></tr>
+        <tr><td><b>Safety</b></td><td>Never send the arm outside the table, into the table, wall or computer, or into a bin when the bin's pose is suspect. A dry-run mode to check every plan before moving.</td></tr>
+        <tr><td><b>Autonomy</b></td><td>One command sorts everything, and the system reports what it is doing and why a tool failed.</td></tr>
+        <tr><td><b>Tunability</b></td><td>All physical measurements (gripper length, grasp points, tag offsets) live in YAML so they can be tuned at the robot without code changes.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3><span class="q">2b</span>The design we chose</h3>
+  <p>The system is three ROS&nbsp;2 packages arranged as a <b>sense → plan → act</b> pipeline:</p>
+  <div class="grid-3">
+    <div class="card blue"><h4>perception</h4><p>Detects tools (YOLO&nbsp;11 → SAM&nbsp;2 → depth → PCA) and publishes their poses in <code>base_link</code>. Detects ArUco tags and publishes a stable TF frame for every bin.</p></div>
+    <div class="card accent"><h4>grasp_planning</h4><p>Pure geometry: turns a tool pose into a top-down grasp (fingertip point, two equivalent gripper yaws, pre-grasp, grasp and lift heights) using per-tool offsets.</p></div>
+    <div class="card green"><h4>manipulation</h4><p>The <code>pick_and_place</code> state machine: checks reach and IK, then drives MoveIt&nbsp;2 and the gripper through observe → pick → place for every requested tool.</p></div>
+  </div>
+  <p>The camera rides on the robot's wrist. The arm parks at a fixed <b>observe pose</b> that sees the whole table and every bin tag. Perception runs continuously, and the state machine only trusts detections taken while the arm is still at that pose.</p>
+
+  <h3><span class="q">2c</span>Design choices and trade-offs</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Choice</th><th>Why</th><th>What we gave up</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>Wrist-mounted camera</b> + fixed observe pose</td>
+          <td>Reuses the Lab&nbsp;5 mount and calibration. TF gives the camera pose for free at any arm configuration, with no separate extrinsic calibration.</td>
+          <td>The arm must return to the observe pose before every pick (slower), and the tool leaves the camera's view during the grasp, so the grasp runs open-loop.</td>
+        </tr>
+        <tr>
+          <td><b>Custom-trained YOLO&nbsp;11</b>, with zero-shot YOLO-World as fallback</td>
+          <td>About 250 labeled images of <i>our</i> tools on <i>our</i> table gave far fewer hex-key/screwdriver confusions than text prompts. The fallback let us test the pipeline before any labels existed.</td>
+          <td>Labeling time. The model only knows these five tools in this lighting.</td>
+        </tr>
+        <tr>
+          <td><b>Boxes + SAM&nbsp;2</b> instead of a segmentation model</td>
+          <td>Box labels are quick to draw. SAM&nbsp;2 turns each box into a pixel-accurate mask, which the pose estimate needs.</td>
+          <td>SAM&nbsp;2 is heavy and needs a GPU. Perception runs at 2&nbsp;Hz, not 30.</td>
+        </tr>
+        <tr>
+          <td><b>Ray–plane footprint</b> instead of the tool's own depth</td>
+          <td>Shiny tools give garbage depth, but the table around them gives a clean height. We cast every mask pixel's camera ray onto the plane at the tool's top surface, which gives an accurate outline even with no valid depth on the tool.</td>
+          <td>Assumes tools lie flat on a flat table. A tool leaning on another would be mislocated.</td>
+        </tr>
+        <tr>
+          <td><b>Top-down grasps only</b></td>
+          <td>Every tool lies flat, so a gripper pointing straight down plus a yaw covers all cases. IK and planning become simple and predictable.</td>
+          <td>Cannot pick tools standing up, stacked or leaning, and cannot regrasp.</td>
+        </tr>
+        <tr>
+          <td><b>AR-tagged bins</b> instead of fixed coordinates</td>
+          <td>Bins can be moved between runs. Poses are averaged over 20 frames with outlier rejection, then <i>locked</i> once all are seen, so a tag blocked by the arm cannot move a bin mid-run.</td>
+          <td>Each tag-to-bin offset has to be measured. A bin moved <i>during</i> a run is not noticed.</td>
+        </tr>
+        <tr>
+          <td><b>Planned free-space moves + straight-line Cartesian descents</b></td>
+          <td>RRTConnect avoids obstacles on the big moves. Straight-line moves keep the gripper vertical going down to the tool and into the bin.</td>
+          <td>Collision checking is off for the last few centimeters of descent (the fingers have to get close to the table), so that segment relies on our height limits.</td>
+        </tr>
+        <tr>
+          <td><b>Check IK at the bin before picking up</b></td>
+          <td>We never pick up a tool we cannot put down.</td>
+          <td>Extra IK calls, roughly a second or so per tool.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3><span class="q">2d</span>Impact on robustness, durability and efficiency</h3>
+  <div class="grid-3">
+    <div class="card">
+      <h4>Robustness</h4>
+      <ul>
+        <li>Each pick waits for <b>3 detections above 65% confidence</b> and takes their median. Yaw is averaged as an <i>axis</i> (doubled angles), so one frame that picked the wrong "wide end" can't flip the grasp.</li>
+        <li>Nominal tool heights take over when depth fails on metal.</li>
+        <li>A bin whose frame is more than 15&nbsp;cm from table height is rejected instead of driving the gripper into the table.</li>
+        <li>One failed tool is reported and skipped. The run continues.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Durability and safety</h4>
+      <ul>
+        <li>All motion runs at <b>20% velocity and acceleration</b>.</li>
+        <li>The table, wall, computer, camera mount and gripper are collision objects in MoveIt.</li>
+        <li>A <code>reach_box</code> refuses any target off the table, and fingertips never go below 4&nbsp;mm above the table.</li>
+        <li><code>dry_run:=true</code> plans every step but never creates the trajectory client, so it cannot move the robot even by mistake.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Efficiency</h4>
+      <ul>
+        <li>Returning to the observe pose for every tool costs time but keeps each detection fresh. Tools bumped by an earlier pick are re-localized.</li>
+        <li>Of the two equivalent gripper yaws (180° apart), the one closer to the current joints is chosen, avoiding big wrist spins.</li>
+        <li>Perception at 2&nbsp;Hz is the main bottleneck. A smaller SAM model (<code>sam2.1_t</code>) is a one-line config change.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 3. IMPLEMENTATION -->
+<section class="top" id="implementation">
+  <div class="sec-num">03</div>
+  <h2>Implementation</h2>
+
+  <h3><span class="q">3a</span>Hardware</h3>
+  <p>We used the standard C106A UR7e station and built only the workspace around it: five bins, each with a printed ArUco tag on a stick next to it.</p>
+
+  <figure class="fig">
+    <svg class="dia" viewBox="0 0 1000 330" role="img" aria-label="Hardware block diagram: UR7e and wrist tooling connected to the lab workstation, camera observing the table with tools and tagged bins">
+      <defs>
+        <marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5b6b82"/></marker>
+      </defs>
+      <!-- robot group -->
+      <rect class="grp" x="20" y="20" width="300" height="290" rx="12"/>
+      <text class="h" x="36" y="44">ROBOT</text>
+      <rect class="box act" x="40" y="60" width="260" height="70" rx="8"/>
+      <text class="t" x="56" y="88">UR7e arm + control box</text>
+      <text class="s" x="56" y="108">6-DOF, ur_robot_driver, scaled JTC</text>
+      <rect class="box cam" x="40" y="150" width="260" height="66" rx="8"/>
+      <text class="t" x="56" y="176">Intel RealSense D435</text>
+      <text class="s" x="56" y="196">Lab 5 wrist mount · 1280×720 RGB-D</text>
+      <rect class="box act" x="40" y="232" width="260" height="62" rx="8"/>
+      <text class="t" x="56" y="258">Parallel-jaw gripper</text>
+      <text class="s" x="56" y="278">≈85 mm opening · /toggle_gripper</text>
+
+      <!-- workstation -->
+      <rect class="box" x="390" y="70" width="250" height="190" rx="10" style="stroke:#14213d;stroke-width:1.6"/>
+      <text class="t" x="408" y="98">Lab workstation</text>
+      <text class="s" x="408" y="120">Ubuntu · ROS 2 Humble</text>
+      <text class="s" x="408" y="146">• UR driver, MoveIt 2</text>
+      <text class="s" x="408" y="166">• realsense2_camera</text>
+      <text class="s" x="408" y="186">• YOLO 11 + SAM 2 (GPU)</text>
+      <text class="s" x="408" y="206">• perception, grasp_planning,</text>
+      <text class="s" x="408" y="224">   manipulation (ours)</text>
+
+      <!-- workspace -->
+      <rect class="grp" x="700" y="20" width="280" height="290" rx="12"/>
+      <text class="h" x="716" y="44">WORKSPACE</text>
+      <rect class="table-top" x="720" y="230" width="240" height="14" rx="3"/>
+      <!-- tools -->
+      <rect x="738" y="214" width="56" height="7" rx="3" fill="#d93b4a"/><rect x="790" y="206" width="10" height="16" rx="2" fill="#5b6b82"/>
+      <rect x="812" y="217" width="30" height="4" rx="2" fill="#5b6b82"/>
+      <rect x="852" y="213" width="18" height="17" rx="4" fill="#c99a1d"/>
+      <!-- bins -->
+      <g fill="none" stroke="#2f6db5" stroke-width="2">
+        <path d="M728 120 v40 h60 v-40"/><path d="M800 120 v40 h60 v-40"/><path d="M872 120 v40 h60 v-40"/>
+      </g>
+      <g fill="#14213d"><rect x="750" y="96" width="16" height="16"/><rect x="822" y="96" width="16" height="16"/><rect x="894" y="96" width="16" height="16"/></g>
+      <g fill="#fff"><rect x="754" y="100" width="4" height="4"/><rect x="760" y="106" width="3" height="3"/><rect x="826" y="104" width="4" height="4"/><rect x="831" y="99" width="3" height="3"/><rect x="900" y="100" width="5" height="3"/><rect x="897" y="106" width="3" height="3"/></g>
+      <text class="s" x="728" y="182">bins + 5 cm ArUco tags (DICT_5X5_50)</text>
+      <text class="s" x="728" y="266">5 hand tools lying flat on the table</text>
+      <text class="m" x="728" y="290">bins shown in elevation; 5 in total</text>
+
+      <!-- links -->
+      <path class="ar" d="M300 95 H388" marker-end="url(#ah1)" marker-start="url(#ah1)"/>
+      <text class="lbl" x="312" y="88">Ethernet</text>
+      <path class="ar" d="M300 183 H388" marker-end="url(#ah1)"/>
+      <text class="lbl" x="312" y="176">USB 3</text>
+      <path class="ar" d="M388 245 H300" marker-end="url(#ah1)"/>
+      <text class="lbl" x="312" y="238">gripper cmd</text>
+      <path class="ar tf" d="M640 165 H700" marker-end="url(#ah1)"/>
+      <text class="lbl" x="645" y="158">camera FOV</text>
+    </svg>
+    <figcaption><b>Figure 1.</b> Hardware overview. Everything except the bins and tags is the standard lab station.</figcaption>
+  </figure>
+
+  <div class="grid-2">
+    <div class="todo">TODO: photo of the full station (UR7e, table, five tagged bins)<br>assets/img/station.jpg</div>
+    <div class="todo">TODO: close-up of the wrist: RealSense mount + gripper<br>assets/img/wrist.jpg</div>
+  </div>
+
+  <h3><span class="q">3b</span>Parts list</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Part</th><th>Qty</th><th>Role</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>Universal Robots UR7e</td><td>1</td><td>6-DOF arm</td><td>Lab station</td></tr>
+        <tr><td>Intel RealSense D435 RGB-D camera</td><td>1</td><td>Color + aligned depth, wrist-mounted</td><td>Lab station</td></tr>
+        <tr><td>Wrist camera mount</td><td>1</td><td>Holds the RealSense at the Lab&nbsp;5 offset (<code>wrist_3_link</code> → optical frame: −2.5&nbsp;cm, 13&nbsp;cm, 0)</td><td>Lab station</td></tr>
+        <tr><td>Parallel-jaw gripper, ≈85&nbsp;mm max opening <span class="todo-inline">TODO: confirm model</span></td><td>1</td><td>Grasping, via the course <code>/toggle_gripper</code> service</td><td>Lab station</td></tr>
+        <tr><td>Workstation PC with GPU</td><td>1</td><td>ROS&nbsp;2 Humble, MoveIt&nbsp;2, YOLO and SAM&nbsp;2 inference</td><td>Lab station</td></tr>
+        <tr><td>Plastic food-storage bins</td><td>5</td><td>One drop-off bin per tool</td><td>Built</td></tr>
+        <tr><td>Printed ArUco tags (DICT_5X5_50, IDs&nbsp;1–5, 5&nbsp;cm black square) on popsicle sticks</td><td>5</td><td>Locate and orient each bin</td><td>Built</td></tr>
+        <tr><td>Hand tools: claw hammer, hex key, screwdriver, pliers, measuring tape</td><td>5</td><td>Objects to sort</td><td>Bought / borrowed</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3><span class="q">3c</span>Software</h3>
+  <p>About 4,000 lines of Python, YAML and launch files across three <code>ament_python</code> packages, plus training scripts. Every geometric step (back-projection, table fitting, PCA, grasp math, bin averaging) is plain NumPy with no ROS dependency, so it is unit-tested offline (<code>test_pose_estimation.py</code>, <code>test_plan_grasp.py</code>, <code>test_bin_localizer.py</code>, <code>test_tool_classes.py</code>).</p>
+
+  <h4>ROS graph</h4>
+  <figure class="fig">
+    <svg class="dia" viewBox="0 0 1000 440" role="img" aria-label="ROS node graph showing camera, perception nodes, pick_and_place, MoveIt, UR driver and gripper service">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5b6b82"/></marker>
+      </defs>
+      <!-- column A -->
+      <rect class="box ext" x="20" y="60" width="190" height="64" rx="8"/>
+      <text class="t" x="34" y="86">realsense2_camera</text>
+      <text class="s" x="34" y="106">color · aligned depth · info</text>
+      <rect class="box per" x="20" y="300" width="190" height="64" rx="8"/>
+      <text class="t" x="34" y="326">camera_tf</text>
+      <text class="s" x="34" y="346">wrist_3_link → camera_link</text>
+      <text class="m" x="24" y="386">static TF used by every</text>
+      <text class="m" x="24" y="400">camera → base_link lookup</text>
+
+      <!-- column B -->
+      <rect class="box per" x="270" y="44" width="210" height="80" rx="8"/>
+      <text class="t" x="284" y="70">detect_tools</text>
+      <text class="s" x="284" y="90">YOLO 11 → SAM 2 → depth → PCA</text>
+      <text class="s" x="284" y="108">2 Hz</text>
+      <rect class="box per" x="270" y="196" width="210" height="62" rx="8"/>
+      <text class="t" x="284" y="222">aruco_detector</text>
+      <text class="s" x="284" y="242">OpenCV ArUco + solvePnP</text>
+      <rect class="box per" x="270" y="306" width="210" height="74" rx="8"/>
+      <text class="t" x="284" y="332">bin_localizer</text>
+      <text class="s" x="284" y="352">tag + offset, median of 20,</text>
+      <text class="s" x="284" y="368">outlier reject, lockable</text>
+
+      <!-- column C -->
+      <rect class="box ext" x="590" y="12" width="180" height="44" rx="8"/>
+      <text class="t" x="640" y="40">operator</text>
+      <rect class="box pln" x="590" y="120" width="180" height="170" rx="8" style="stroke-width:2"/>
+      <text class="t" x="604" y="146">pick_and_place</text>
+      <text class="s" x="604" y="168">state machine (worker thread)</text>
+      <text class="s" x="604" y="190">imports plan_grasp(),</text>
+      <text class="s" x="604" y="206">average_tool_poses()</text>
+      <text class="s" x="604" y="230">MotionPlanner</text>
+      <text class="s" x="604" y="248">GripperController</text>
+      <rect class="box pln" x="590" y="360" width="180" height="58" rx="8"/>
+      <text class="t" x="604" y="384">plan_grasp</text>
+      <text class="s" x="604" y="404">RViz /grasp_markers</text>
+
+      <!-- column D -->
+      <rect class="box ext" x="815" y="44" width="180" height="80" rx="8"/>
+      <text class="t" x="827" y="70">MoveIt 2</text>
+      <text class="m" x="827" y="90">/compute_ik</text>
+      <text class="m" x="827" y="104">/plan_kinematic_path</text>
+      <text class="m" x="827" y="118">/compute_cartesian_path</text>
+      <rect class="box ext" x="830" y="166" width="160" height="62" rx="8"/>
+      <text class="t" x="844" y="192">UR7e driver</text>
+      <text class="s" x="844" y="212">scaled_joint_traj_ctrl</text>
+      <rect class="box ext" x="830" y="268" width="160" height="62" rx="8"/>
+      <text class="t" x="844" y="294">gripper service</text>
+      <text class="m" x="844" y="314">/toggle_gripper</text>
+
+      <!-- arrows -->
+      <path class="ar" d="M210 84 H268" marker-end="url(#ah2)"/>
+      <text class="lbl" x="218" y="77">rgb-d</text>
+      <path class="ar" d="M150 124 V227 H268" marker-end="url(#ah2)"/>
+      <text class="lbl" x="216" y="220">rgb</text>
+      <path class="ar tf" d="M375 258 V304" marker-end="url(#ah2)"/>
+      <text class="lbl" x="382" y="285">TF ar_marker_&lt;id&gt;</text>
+      <path class="ar" d="M480 84 H530 V160 H588" marker-end="url(#ah2)"/>
+      <text class="lbl" x="486" y="76">/tool_detections</text>
+      <path class="ar tf" d="M480 322 H572 V240 H588" marker-end="url(#ah2)"/>
+      <text class="lbl" x="486" y="314">TF bin_&lt;tool&gt;</text>
+      <path class="ar" d="M598 290 V350 H482" marker-end="url(#ah2)"/>
+      <text class="lbl" x="490" y="366">~/lock_bins</text>
+      <path class="ar" d="M650 56 V118" marker-end="url(#ah2)"/>
+      <text class="lbl" x="644" y="96" text-anchor="end">/pick_request</text>
+      <path class="ar" d="M712 120 V58" marker-end="url(#ah2)"/>
+      <text class="lbl" x="718" y="96">/pick_status</text>
+      <path class="ar tf" d="M690 290 V358" marker-end="url(#ah2)"/>
+      <text class="lbl" x="696" y="330">same grasp config</text>
+      <path class="ar" d="M770 150 H795 V84 H813" marker-end="url(#ah2)"/>
+      <text class="lbl" x="774" y="142">srv</text>
+      <path class="ar" d="M770 197 H828" marker-end="url(#ah2)"/>
+      <text class="lbl" x="774" y="190">action</text>
+      <path class="ar" d="M770 260 H800 V299 H828" marker-end="url(#ah2)"/>
+      <text class="lbl" x="774" y="252">Trigger</text>
+    </svg>
+    <div class="legend"><span class="l-per">perception (ours)</span><span class="l-pln">planning / manipulation (ours)</span><span class="l-ext">external</span><span>dashed arrows = TF</span></div>
+    <figcaption><b>Figure 2.</b> Nodes and interfaces at run time. <code>manipulation.launch.py</code> starts everything except the UR driver and gripper service.</figcaption>
+  </figure>
+
+  <h4>Launch files</h4>
+  <ul>
+    <li><b><code>perception.launch.py</code></b> starts the RealSense with <code>align_depth.enable:=true</code> at 1280×720, <code>camera_tf</code>, <code>detect_tools</code> (an <code>OpaqueFunction</code> lets <code>detector_weights:=</code> on the command line override the YAML), <code>aruco_detector</code> and <code>bin_localizer</code>. Each can be switched off with a <code>launch_*</code> argument.</li>
+    <li><b><code>manipulation.launch.py</code></b> includes perception and <code>ur_moveit_config</code> (UR type <code>ur7e</code>), then starts <code>planning_scene</code> (obstacles from <code>obstacles.yaml</code>), the <code>plan_grasp</code> visualizer and <code>pick_and_place</code>. <code>dry_run:=true</code> is passed straight through to the state machine.</li>
+    <li><b><code>grasp_planning.launch.py</code></b> runs the grasp visualizer alone, for checking grasps in RViz while the arm stays still.</li>
+  </ul>
+  <p><b>URDF:</b> we didn't write a URDF. The arm model comes from <code>ur_description</code> through <code>ur_moveit_config</code>. Instead, our hardware enters the robot model in two ways. The camera mount and gripper are boxes attached to <code>wrist_3_link</code> in <code>obstacles.yaml</code>, so MoveIt plans around them. <code>camera_tf</code> attaches the RealSense's own TF tree to the wrist.</p>
+
+  <h4>TF tree</h4>
+  <figure class="fig">
+    <svg class="dia" viewBox="0 0 1000 250" role="img" aria-label="TF tree: base_link to wrist_3_link to camera_link to optical frame to tag frames; base_link to tool frames and bin frames">
+      <defs>
+        <marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6b82"/></marker>
+      </defs>
+      <rect class="box act" x="20" y="98" width="120" height="44" rx="8"/><text class="t" x="40" y="125">base_link</text>
+      <rect class="box act" x="210" y="20" width="140" height="44" rx="8"/><text class="t" x="226" y="47">wrist_3_link</text>
+      <rect class="box per" x="420" y="20" width="140" height="44" rx="8"/><text class="t" x="440" y="47">camera_link</text>
+      <rect class="box per" x="630" y="20" width="200" height="44" rx="8"/><text class="t" x="642" y="47">camera_color_optical</text>
+      <rect class="box per" x="880" y="20" width="110" height="44" rx="8"/><text class="t" x="890" y="47">ar_marker_N</text>
+      <rect class="box pln" x="210" y="112" width="140" height="44" rx="8"/><text class="t" x="230" y="139">hammer, …</text>
+      <rect class="box pln" x="210" y="190" width="140" height="44" rx="8"/><text class="t" x="232" y="217">bin_hammer, …</text>
+
+      <path class="ar" d="M140 110 C175 110 175 42 208 42" marker-end="url(#ah3)"/>
+      <text class="lbl" x="88" y="84">UR chain</text>
+      <path class="ar" d="M350 42 H418" marker-end="url(#ah3)"/>
+      <text class="lbl" x="356" y="34">camera_tf</text>
+      <path class="ar" d="M560 42 H628" marker-end="url(#ah3)"/>
+      <text class="lbl" x="566" y="34">realsense</text>
+      <path class="ar" d="M830 42 H878" marker-end="url(#ah3)"/>
+      <text class="lbl" x="838" y="34">aruco</text>
+      <path class="ar" d="M140 126 H208" marker-end="url(#ah3)"/>
+      <text class="lbl" x="366" y="138">detect_tools (x → wide end, z up)</text>
+      <path class="ar" d="M140 132 C175 132 175 212 208 212" marker-end="url(#ah3)"/>
+            <path class="ar tf" d="M935 64 V212 H352" marker-end="url(#ah3)"/>
+      <text class="lbl" x="366" y="202">bin_localizer: tag pose in base_link + offset_xyz, yaw only, averaged</text>
+    </svg>
+    <figcaption><b>Figure 3.</b> The TF tree. Every perception output ends up in <code>base_link</code>, the frame the planner works in.</figcaption>
+  </figure>
+
+  <h4>Perception: from pixels to a tool pose</h4>
+  <figure class="fig">
+    <svg class="dia" viewBox="0 0 1000 200" role="img" aria-label="Five-stage perception pipeline">
+      <defs>
+        <marker id="ah4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6b82"/></marker>
+      </defs>
+      <g>
+        <rect class="box per" x="10" y="20" width="176" height="160" rx="10"/>
+        <text class="h" x="24" y="44">1 · DETECT</text>
+        <text class="t" x="24" y="68">YOLO 11</text>
+        <text class="s" x="24" y="90">box + class for each</text>
+        <text class="s" x="24" y="106">tool in the color image</text>
+        <text class="s" x="24" y="128">class-agnostic NMS:</text>
+        <text class="s" x="24" y="144">one object, one label</text>
+      </g>
+      <g>
+        <rect class="box per" x="210" y="20" width="176" height="160" rx="10"/>
+        <text class="h" x="224" y="44">2 · SEGMENT</text>
+        <text class="t" x="224" y="68">SAM 2</text>
+        <text class="s" x="224" y="90">box prompt → pixel</text>
+        <text class="s" x="224" y="106">mask, then cleaned</text>
+        <text class="s" x="224" y="128">(open, clip to box,</text>
+        <text class="s" x="224" y="144">largest component)</text>
+      </g>
+      <g>
+        <rect class="box per" x="410" y="20" width="176" height="160" rx="10"/>
+        <text class="h" x="424" y="44">3 · HEIGHTS</text>
+        <text class="t" x="424" y="68">Table + tool z</text>
+        <text class="s" x="424" y="90">table: depth in a ring</text>
+        <text class="s" x="424" y="106">6–30 px around mask</text>
+        <text class="s" x="424" y="128">tool: median depth on</text>
+        <text class="s" x="424" y="144">eroded mask, else nominal</text>
+      </g>
+      <g>
+        <rect class="box per" x="610" y="20" width="176" height="160" rx="10"/>
+        <text class="h" x="624" y="44">4 · FOOTPRINT</text>
+        <text class="t" x="624" y="68">Ray ∩ plane</text>
+        <text class="s" x="624" y="90">every mask pixel's ray</text>
+        <text class="s" x="624" y="106">hits plane z = tool top</text>
+        <text class="s" x="624" y="128">exact XY outline, no</text>
+        <text class="s" x="624" y="144">depth on the tool needed</text>
+      </g>
+      <g>
+        <rect class="box pln" x="810" y="20" width="180" height="160" rx="10"/>
+        <text class="h" x="824" y="44">5 · POSE</text>
+        <text class="t" x="824" y="68">Robust PCA</text>
+        <text class="s" x="824" y="90">long axis, refit on core</text>
+        <text class="s" x="824" y="106">x → wider end</text>
+        <text class="s" x="824" y="128">→ x, y, z, yaw, L, W, H</text>
+        <text class="s" x="824" y="144">/tool_detections + TF</text>
+      </g>
+      <path class="ar" d="M186 100 H208" marker-end="url(#ah4)"/>
+      <path class="ar" d="M386 100 H408" marker-end="url(#ah4)"/>
+      <path class="ar" d="M586 100 H608" marker-end="url(#ah4)"/>
+      <path class="ar" d="M786 100 H808" marker-end="url(#ah4)"/>
+    </svg>
+    <figcaption><b>Figure 4.</b> <code>detect_tools</code> runs this on the newest synchronized color + depth pair, twice per second.</figcaption>
+  </figure>
+  <p>Two details matter most. <b>Step&nbsp;4</b> is why thin, shiny tools work at all. The depth <i>around</i> a hex key is reliable even when the depth <i>on</i> it isn't, so we measure the table there and intersect camera rays with a plane instead of trusting tool pixels. <b>Step&nbsp;5</b> handles shapes that confuse plain PCA. A hammer head or the short arm of a hex key pulls the principal axis sideways, so we refit using only points near the first axis (within 2×&nbsp;the median absolute deviation). PCA can't tell the two ends apart, so we compare the footprint's width in the first and last 25% of its length and point <i>x</i> toward the wider end.</p>
+
+  <div class="grid-2">
+    <figure class="fig" style="margin:0">
+      <img src="assets/img/dataset_0012.jpg" alt="Training image: hammer on the workbench with an orange labeled bounding box">
+      <figcaption><b>Figure 5a.</b> A labeled training image (Roboflow export, 512×512).</figcaption>
+    </figure>
+    <figure class="fig" style="margin:0">
+      <img src="assets/img/dataset_0019.jpg" alt="Training image: hammer near the table edge with an orange labeled bounding box">
+      <figcaption><b>Figure 5b.</b> Tools were shot from the observe pose at many positions and angles.</figcaption>
+    </figure>
+  </div>
+  <p><b>Detector training.</b> <code>capture_images</code> saves frames from the wrist camera with one key press. We collected and box-labeled about 250 images of the five tools in Roboflow and exported them in YOLO format. <code>train.py</code> fine-tunes <code>yolo11s.pt</code> at 960&nbsp;px for up to 100 epochs, with early stopping after 30 epochs without improvement, and copies the best weights to <code>training/weights/tools_best.pt</code>. <code>evaluate.py</code> reports per-class precision, recall and mAP on the held-out test split and saves a confusion matrix. <code>tool_classes.py</code> is the single source of truth for class names and maps dataset labels such as "allen key" or "tape measure" onto them.</p>
+
+  <h4>Bins: AR tags to stable drop-off frames</h4>
+  <p><code>aruco_detector</code> finds tags in the color image and solves each tag's pose from its four corners with <code>cv2.solvePnP</code> (works on every OpenCV version, unlike the removed <code>estimatePoseSingleMarkers</code>). <code>bin_localizer</code> looks up each <code>ar_marker_&lt;id&gt;</code> in <code>base_link</code> and flattens it to a pure yaw, so the bin frame's z is always up. It applies the measured tag-to-bin-floor offset, keeps the last 20 samples, drops any sample more than 3&nbsp;cm from the median and publishes the result as <code>bin_&lt;tool&gt;</code>. Once every bin has at least 5 good samples, <code>pick_and_place</code> calls <code>~/lock_bins</code>. From then on the poses are frozen and never expire, even when the arm blocks the tags.</p>
+
+  <h4>Grasp planning</h4>
+  <figure class="fig">
+    <svg class="dia" viewBox="0 0 1000 360" role="img" aria-label="Top view of a tool with its frame and grasp point, and side view of the grasp heights">
+      <defs>
+        <marker id="ah5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6b82"/></marker>
+        <marker id="ahx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#d93b4a"/></marker>
+        <marker id="ahy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2e8a57"/></marker>
+        <marker id="ahd" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e8730c"/></marker>
+      </defs>
+      <text class="h" x="20" y="30">TOP VIEW · TOOL FRAME</text>
+      <g transform="translate(250 190) rotate(-22)">
+        <rect x="-170" y="-10" width="230" height="20" rx="8" fill="#e9b4b9" stroke="#d93b4a" stroke-width="1.4"/>
+        <rect x="60" y="-48" width="38" height="96" rx="6" fill="#c7cdd6" stroke="#5b6b82" stroke-width="1.4"/>
+        <circle cx="0" cy="0" r="4.5" fill="#14213d"/>
+        <line x1="0" y1="0" x2="150" y2="0" stroke="#d93b4a" stroke-width="2.2" marker-end="url(#ahx)"/>
+        <line x1="0" y1="0" x2="0" y2="-80" stroke="#2e8a57" stroke-width="2.2" marker-end="url(#ahy)"/>
+        <!-- grasp point and finger pads -->
+        <circle cx="-75" cy="0" r="5" fill="none" stroke="#e8730c" stroke-width="2.2"/>
+        <rect x="-83" y="-30" width="16" height="10" rx="2" fill="#e8730c"/>
+        <rect x="-83" y="20" width="16" height="10" rx="2" fill="#e8730c"/>
+        <line x1="-75" y1="-20" x2="-75" y2="-13" stroke="#e8730c" stroke-width="2" marker-end="url(#ahd)"/>
+        <line x1="-75" y1="20" x2="-75" y2="13" stroke="#e8730c" stroke-width="2" marker-end="url(#ahd)"/>
+      </g>
+      <text class="m" x="372" y="128" style="fill:#d93b4a">x̂ → wider end</text>
+      <text class="m" x="196" y="96" style="fill:#2e8a57">ŷ</text>
+      <text class="m" x="232" y="214">centroid</text>
+      <text class="m" x="40" y="300" style="fill:#e8730c">grasp = centroid + offset·L·x̂</text>
+      <text class="m" x="40" y="318" style="fill:#e8730c">fingers close along ŷ</text>
+      <text class="s" x="40" y="342">yaw = tool yaw + finger_yaw_offset, two options 180° apart</text>
+
+      <line x1="500" y1="20" x2="500" y2="340" stroke="#dfe3ea" stroke-width="1.5"/>
+
+      <text class="h" x="530" y="30">SIDE VIEW · HEIGHTS</text>
+      <rect class="table-top" x="530" y="300" width="440" height="14" rx="2"/>
+      <text class="m" x="534" y="332">table_z (measured around the tool)</text>
+      <!-- tool block -->
+      <rect x="640" y="272" width="120" height="28" rx="4" fill="#e9b4b9" stroke="#d93b4a" stroke-width="1.3"/>
+      <!-- gripper -->
+      <rect x="680" y="120" width="40" height="70" rx="5" fill="#d7dde6" stroke="#5b6b82" stroke-width="1.3"/>
+      <rect x="664" y="190" width="72" height="12" rx="3" fill="#c3cad6" stroke="#5b6b82" stroke-width="1.3"/>
+      <rect x="666" y="202" width="10" height="84" fill="#9aa6b8"/>
+      <rect x="724" y="202" width="10" height="84" fill="#9aa6b8"/>
+      <circle cx="700" cy="120" r="4" fill="#14213d"/>
+      <text class="m" x="606" y="117">wrist_3</text>
+      <!-- levels -->
+      <line x1="530" y1="286" x2="970" y2="286" stroke="#e8730c" stroke-dasharray="4 3"/>
+      <text class="m" x="780" y="282" style="fill:#e8730c">grasp: tool mid-height + z_offset</text>
+      <text class="m" x="780" y="296" style="fill:#e8730c">(never &lt; 4 mm above table)</text>
+      <line x1="530" y1="216" x2="970" y2="216" stroke="#2f6db5" stroke-dasharray="4 3"/>
+      <text class="m" x="790" y="212" style="fill:#2f6db5">pre-grasp: tool top + 8 cm</text>
+      <line x1="530" y1="160" x2="970" y2="160" stroke="#2e8a57" stroke-dasharray="4 3"/>
+      <text class="m" x="780" y="156" style="fill:#2e8a57">lift: table + 20 cm</text>
+      <!-- gripper length dim -->
+      <line class="dim" x1="752" y1="120" x2="752" y2="286" marker-start="url(#ahd)" marker-end="url(#ahd)"/>
+      <text class="m" x="758" y="240" style="fill:#e8730c">gripper_length</text>
+      <text class="m" x="758" y="254" style="fill:#e8730c">0.15 m</text>
+      <text class="s" x="530" y="60">IK targets are for wrist_3_link = fingertip height + gripper_length,</text>
+      <text class="s" x="530" y="76">with the gripper pointing straight down.</text>
+    </svg>
+    <figcaption><b>Figure 6.</b> <code>plan_grasp()</code> geometry. Offsets are fractions of the measured tool length, so they work for any size of the same tool. Not drawn to scale.</figcaption>
+  </figure>
+  <p><code>plan_grasp()</code> slides from the footprint centroid along the tool's <i>x</i> axis by <code>grasp_offset_&lt;tool&gt; × length</code>, places the fingertips halfway up the tool plus a per-tool vertical nudge, and returns wrist targets for the pre-grasp, grasp and lift heights. If a tool's elongation (length/width) is below 1.5, as for the measuring tape, its heading is meaningless, so it is grabbed at the center and a warning fires if the tool might not fit diagonally. Before planning, <code>average_tool_poses()</code> merges the three most recent detections: medians for position and size, a doubled-angle mean for the yaw axis, and a majority vote for which way the axis points.</p>
+
+  <h4>The pick-and-place state machine</h4>
+  <figure class="fig">
+    <svg class="dia" viewBox="0 0 1000 772" role="img" aria-label="Flowchart of the pick and place state machine with failure branches">
+      <defs>
+        <marker id="ah6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6b82"/></marker>
+        <marker id="ah6r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b3261e"/></marker>
+      </defs>
+      <!-- main column -->
+      <rect class="box ext" x="60" y="16" width="520" height="54" rx="27"/>
+      <text class="t" x="84" y="40">/pick_request "all" (or one tool name)</text>
+      <text class="s" x="84" y="58">queue: observe, then each tool in tools_to_pick</text>
+
+      <rect class="box act" x="60" y="96" width="520" height="54" rx="8"/>
+      <text class="t" x="84" y="120">1 · Move to observe pose</text>
+      <text class="s" x="84" y="138">joint-space plan to the configured joint angles, settle 1 s</text>
+
+      <rect class="box per" x="60" y="176" width="520" height="54" rx="8"/>
+      <text class="t" x="84" y="200">2 · First pick only: wait for bin frames, then lock them</text>
+      <text class="s" x="84" y="218">up to 10 s; calls /bin_localizer/lock_bins once every bin is located</text>
+
+      <rect class="box per" x="60" y="256" width="520" height="54" rx="8"/>
+      <text class="t" x="84" y="280">3 · Collect 3 detections (confidence ≥ 0.65) within 15 s</text>
+      <text class="s" x="84" y="298">average_tool_poses(): medians + doubled-angle yaw + direction vote</text>
+
+      <rect class="box pln" x="60" y="336" width="520" height="54" rx="8"/>
+      <text class="t" x="84" y="360">4 · plan_grasp()</text>
+      <text class="s" x="84" y="378">grasp point, two yaws 180° apart, pre-grasp / grasp / lift heights</text>
+
+      <rect class="box dec" x="60" y="416" width="520" height="70" rx="8"/>
+      <text class="t" x="84" y="440">5 · Safety checks before touching anything</text>
+      <text class="s" x="84" y="460">grasp in reach_box · bin located, in reach, within 15 cm of table z</text>
+      <text class="s" x="84" y="476">IK above the tool · IK above the bin (no pick if we can't place)</text>
+
+      <rect class="box act" x="60" y="512" width="520" height="68" rx="8"/>
+      <text class="t" x="84" y="536">6 · Pick</text>
+      <text class="s" x="84" y="556">open → planned move above tool (yaw nearest current joints) →</text>
+      <text class="s" x="84" y="572">straight down → close → straight up to lift height</text>
+
+      <rect class="box act" x="60" y="606" width="520" height="68" rx="8"/>
+      <text class="t" x="84" y="630">7 · Place</text>
+      <text class="s" x="84" y="650">move above bin at transit height, gripper along bin's long axis →</text>
+      <text class="s" x="84" y="666">straight down to 1 cm above bin floor → open → straight up</text>
+
+      <rect class="box ext" x="60" y="700" width="520" height="54" rx="27"/>
+      <text class="t" x="84" y="724">8 · Return to observe; "&lt;tool&gt;: done" → next tool</text>
+      <text class="s" x="84" y="742">queue empty → "Waiting for /pick_request"</text>
+
+      <g>
+        <path class="ar" d="M320 70 V94" marker-end="url(#ah6)"/>
+        <path class="ar" d="M320 150 V174" marker-end="url(#ah6)"/>
+        <path class="ar" d="M320 230 V254" marker-end="url(#ah6)"/>
+        <path class="ar" d="M320 310 V334" marker-end="url(#ah6)"/>
+        <path class="ar" d="M320 390 V414" marker-end="url(#ah6)"/>
+        <path class="ar" d="M320 486 V510" marker-end="url(#ah6)"/>
+        <path class="ar" d="M320 580 V604" marker-end="url(#ah6)"/>
+        <path class="ar" d="M320 674 V698" marker-end="url(#ah6)"/>
+        <!-- loop back for next tool -->
+        <path class="ar" d="M60 727 H32 V123 H58" marker-end="url(#ah6)"/>
+        <text class="lbl" x="26" y="440" transform="rotate(-90 26 440)">next tool</text>
+      </g>
+
+      <!-- failure column -->
+      <rect class="box bad" x="690" y="380" width="290" height="110" rx="8"/>
+      <text class="t" x="708" y="406">Skip this tool</text>
+      <text class="s" x="708" y="428">publish "&lt;tool&gt;: FAILED" with the</text>
+      <text class="s" x="708" y="444">reason on /pick_status, keep the</text>
+      <text class="s" x="708" y="460">rest of the queue going</text>
+      <text class="m" x="708" y="480">(observe pose unreachable → abort all)</text>
+
+      <path class="ar fail" d="M580 283 H668 V408 H688" marker-end="url(#ah6r)"/>
+      <text class="lbl fail" x="588" y="276">not seen</text>
+      <path class="ar fail" d="M580 451 H688" marker-end="url(#ah6r)"/>
+      <text class="lbl fail" x="588" y="444">check fails</text>
+      <path class="ar fail" d="M580 546 H668 V472 H688" marker-end="url(#ah6r)"/>
+      <path class="ar fail" d="M580 640 H668 V546"/>
+      <text class="lbl fail" x="588" y="539">motion fails</text>
+      <path class="ar fail" d="M835 490 V727 H582" marker-end="url(#ah6r)"/>
+    </svg>
+    <figcaption><b>Figure 7.</b> <code>pick_and_place.py</code> runs this loop in a worker thread while a multi-threaded executor keeps TF, detections and service calls flowing.</figcaption>
+  </figure>
+
+  <p>Three more software details made the system dependable:</p>
+  <ul>
+    <li><b><code>MotionPlanner</code></b> wraps the same MoveIt services we used in Lab&nbsp;5: <code>/compute_ik</code>, <code>/plan_kinematic_path</code> (RRTConnect) and <code>/compute_cartesian_path</code>. It sends trajectories to <code>scaled_joint_trajectory_controller</code>, rescales every trajectory to the configured speed, and falls back to a normal planned move if a straight-line move can't be completed.</li>
+    <li><b><code>GripperController</code></b> sits on top of the course service, which can only <i>toggle</i>. It remembers whether the gripper is open, so <code>open()</code> and <code>close()</code> are idempotent.</li>
+    <li><b>Dry run.</b> <code>dry_run</code> is parsed strictly. With it on, every IK call and plan still runs and logs, but the trajectory action client is never created, so a misconfigured run cannot move the arm.</li>
+  </ul>
+
+  <h3><span class="q">3d</span>How the complete system works, step by step</h3>
+  <ol class="steps">
+    <li><b>Bring-up.</b> Start the UR driver and the gripper service as in Lab&nbsp;5, then <code>ros2 launch manipulation manipulation.launch.py</code>. This starts the camera, perception, the bin finder, MoveIt with our obstacles, and the state machine.</li>
+    <li><b>Observe.</b> On <code>/pick_request all</code>, the arm moves to the observe pose, where the wrist camera sees the whole table and all five tags.</li>
+    <li><b>Find the bins.</b> <code>aruco_detector</code> sees the tags. <code>bin_localizer</code> averages 20 samples per bin into <code>bin_&lt;tool&gt;</code> frames, and the state machine locks them.</li>
+    <li><b>Find the tool.</b> <code>detect_tools</code> runs YOLO&nbsp;11 → SAM&nbsp;2 → depth → PCA at 2&nbsp;Hz. The state machine takes the next requested tool and averages three confident detections of it.</li>
+    <li><b>Plan the grasp.</b> <code>plan_grasp()</code> picks the grasp point and heights for that tool. The state machine checks reach, bin sanity and IK at both the tool and its bin.</li>
+    <li><b>Pick.</b> The gripper opens, moves above the tool, descends straight down, closes and lifts straight up.</li>
+    <li><b>Place.</b> The arm carries the tool above its bin, turns the gripper to line the tool up with the bin's long axis, lowers to 1&nbsp;cm above the bin floor, releases and rises.</li>
+    <li><b>Repeat.</b> Back to the observe pose, where perception re-localizes the remaining tools, in case an earlier pick bumped one. Then the next tool. Each result appears on <code>/pick_status</code>.</li>
+  </ol>
+<pre><code><span class="c"># one-time setup</span>
+pip install -r ros_workspaces/src/perception/requirements.txt
+cd ros_workspaces &amp;&amp; colcon build &amp;&amp; source install/setup.bash
+
+<span class="c"># always dry-run first: plans every motion, moves nothing</span>
+ros2 launch manipulation manipulation.launch.py dry_run:=true
+
+<span class="c"># real run</span>
+ros2 launch manipulation manipulation.launch.py detector_weights:=$PWD/training/weights/tools_best.pt
+ros2 topic pub --once /pick_request std_msgs/String "{data: all}"   <span class="c"># or hammer, hex_key, ...</span>
+ros2 topic echo /pick_status</code></pre>
+</section>
+
+<!-- ============================================================ 4. RESULTS -->
+<section class="top" id="results">
+  <div class="sec-num">04</div>
+  <h2>Results</h2>
+
+  <h3><span class="q">4a</span>How well it worked</h3>
+  <!-- TODO: team, check this paragraph against what you saw at the final demo. -->
+  <p>The finished system detects, picks and sorts <b>all five tools</b> into their AR-tagged bins from a single <code>/pick_request all</code>. The hammer, hex key, screwdriver and measuring tape worked first. The pliers took the most tuning of the grasp point and height, and they were the last to work reliably. Every tool needed its grasp offset tuned at the robot, as the table below shows.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Tool</th><th>Grasp offset<br><span class="muted small">(× length, along x)</span></th><th>Height nudge</th><th>Nominal height</th><th>Successful sorts</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Hammer</td><td><code>+0.25</code></td><td>0</td><td>30&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
+        <tr><td>Hex key</td><td><code>−0.15</code></td><td>−15&nbsp;mm</td><td>6&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
+        <tr><td>Screwdriver</td><td><code>0.0</code></td><td>0</td><td>25&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
+        <tr><td>Pliers</td><td><code>−0.15</code></td><td>−10&nbsp;mm</td><td>20&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
+        <tr><td>Measuring tape</td><td><code>0.0</code> (centered)</td><td>0</td><td>45&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small muted">Final tuned values from <code>grasp_planning.yaml</code> and <code>estimate_pose.py</code>. The negative height nudges push the fingers lower on thin tools. The 4&nbsp;mm minimum above the table still applies.</p>
+
+  <p><b>Detector accuracy.</b> <span class="todo-inline">TODO: paste per-class mAP@0.5 from <code>python evaluate.py</code> (runs/eval_test/metrics.json) and add the confusion matrix image.</span></p>
+
+  <h3><span class="q">4b</span>Pictures and video</h3>
+  <figure class="fig">
+    <!-- TODO: replace this box with the demo video. Either a YouTube embed:
+         <div class="video"><iframe src="https://www.youtube.com/embed/VIDEO_ID" title="D.U.M.-E. III demo" allowfullscreen></iframe></div>
+         or a file in assets/video (keep it under ~50 MB for GitHub):
+         <video controls preload="metadata" poster="assets/img/hero.jpg"><source src="assets/video/demo.mp4" type="video/mp4"></video> -->
+    <div class="todo wide">TODO: full demo video: /pick_request all → all five tools sorted</div>
+    <figcaption><b>Video 1.</b> Full run: the robot sorts all five tools into their bins.</figcaption>
+  </figure>
+
+  <div class="grid-2">
+    <figure class="fig" style="margin:0">
+      <div class="todo">TODO: rqt_image_view of /tool_detections/image (boxes, masks, axes)</div>
+      <figcaption>Detections with SAM masks and the estimated tool axes.</figcaption>
+    </figure>
+    <figure class="fig" style="margin:0">
+      <div class="todo">TODO: RViz with tool TF frames, bin_&lt;tool&gt; frames and /grasp_markers</div>
+      <figcaption>Tool frames, bin frames and planned grasps in RViz.</figcaption>
+    </figure>
+    <figure class="fig" style="margin:0">
+      <div class="todo">TODO: photo mid-grasp (e.g. hex key, 4 mm above the table)</div>
+      <figcaption>Grasping the thinnest tool.</figcaption>
+    </figure>
+    <figure class="fig" style="margin:0">
+      <div class="todo">TODO: photo of all five tools in their bins after a run</div>
+      <figcaption>End state: every tool in its bin.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ 5. CONCLUSION -->
+<section class="top" id="conclusion">
+  <div class="sec-num">05</div>
+  <h2>Conclusion</h2>
+
+  <h3><span class="q">5a</span>Discussion of results</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Criterion</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td>Recognition</td><td><b>Met.</b> The custom YOLO&nbsp;11 model separated all five tools. Raising the confidence threshold to 0.65 removed the remaining false picks.</td></tr>
+        <tr><td>Localization accuracy</td><td><b>Met.</b> The ray–plane footprint gave usable poses even on the shiny hex key. The wide-end test plus direction voting kept grasps on the correct part of each tool.</td></tr>
+        <tr><td>Grasp success across shapes</td><td><b>Met, with tuning.</b> All five tools can be grasped, but only after per-tool offsets were tuned at the robot. The pliers remained the least consistent.</td></tr>
+        <tr><td>Correct placement</td><td><b>Met.</b> Bins are found from their tags at run time, and the held tool is turned to match each bin's long axis.</td></tr>
+        <tr><td>Safety</td><td><b>Met.</b> The dry run, reach box, collision scene, bin height check and IK-before-pick checks all worked. Collision checking is still off for the final descent.</td></tr>
+        <tr><td>Autonomy</td><td><b>Met.</b> One command sorts everything, and failures are reported per tool without stopping the run.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3><span class="q">5b</span>Difficulties</h3>
+  <ul>
+    <li><b>Calibrating the gripper length.</b> The distance from <code>wrist_3_link</code> to the fingertips sets every grasp height. Lab&nbsp;5's 13.5&nbsp;cm was wrong for our setup. We iterated from 5&nbsp;cm to 16&nbsp;cm (too high) before settling on 15&nbsp;cm.</li>
+    <li><b>Per-tool grasp points.</b> The hammer took about ten rounds of tuning its grasp offset. The heavy head makes it tip if grabbed too far toward the butt. The pliers and measuring tape also needed several rounds each.</li>
+    <li><b>Thin tools.</b> The hex key and pliers needed the fingers 10–15&nbsp;mm <i>lower</i> than "halfway up", so we added a per-tool vertical offset.</li>
+    <li><b>AR tags.</b> We had to find the right tag dictionary and size (5&nbsp;cm, DICT_5X5_50), measure every tag-to-bin offset, and work out how the tag's axes relate to each bin's long axis.</li>
+    <li><b>Stale bin frames.</b> The arm blocks the tags while it works. With a 2&nbsp;s age limit, a bin frame could expire before the arm reached it. Locking the bins after the observe step and raising the limit to 30&nbsp;s fixed this.</li>
+    <li><b>Integration.</b> We developed most of the code without the robot, so the first runs on hardware exposed topic names, TF tree conflicts (camera_link has one parent) and MoveIt service details. We worked through them with dry runs.</li>
+  </ul>
+
+  <h3><span class="q">5c</span>Flaws, hacks and future work</h3>
+  <div class="grid-2">
+    <div class="card">
+      <h4>Known flaws and hacks</h4>
+      <ul>
+        <li>The observe pose is a hard-coded set of joint angles for our station.</li>
+        <li><code>BIN_LONG_AXIS_OFFSET</code> (how a tag relates to its bin's long axis) is a constant in the code, not in config.</li>
+        <li>The filter that ignores tools already inside a bin is disabled (<code>BIN_EXCLUSION_RADIUS_M = 0</code>).</li>
+        <li>No grasp verification: the robot doesn't check that it is holding the tool before going to the bin.</li>
+        <li>The gripper state is remembered, not sensed. Toggling the gripper by hand desynchronizes it.</li>
+        <li>Bins aren't in the collision scene (<code>bin_check_collisions: false</code>).</li>
+        <li>Grasp offsets and nominal heights are tuned for <i>our</i> specific tools.</li>
+        <li><code>perception.yaml</code> holds an absolute weights path for the lab machine.</li>
+      </ul>
+    </div>
+    <div class="card green">
+      <h4>With more time we would…</h4>
+      <ul>
+        <li>Verify each grasp from the gripper's width or force, or with a quick look from the camera after lifting, and retry on a miss.</li>
+        <li>Re-check the tool's pose from close up just before descending (closed-loop refinement).</li>
+        <li>Add the bins to the planning scene from their tag poses, and turn on collision checks for drops.</li>
+        <li>Grow the dataset (clutter, touching tools, other lighting) and support several instances per class.</li>
+        <li>Learn or compute grasp points from the mask shape instead of hand-tuned offsets.</li>
+        <li>Use a smaller SAM model or TensorRT to raise perception above 2&nbsp;Hz.</li>
+        <li>Move every remaining constant into YAML and record the observe pose automatically.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 6. TEAM -->
+<section class="top" id="team">
+  <div class="sec-num">06</div>
+  <h2>Team</h2>
+  <!-- TODO: team, add a photo (assets/img/team/<name>.jpg), your year/major and a 1–2 sentence bio.
+       The contributions below were drafted from the git history; correct anything that is off. -->
+  <div class="team">
+    <div class="member">
+      <div class="photo">WG</div>
+      <div class="body">
+        <h4>Wilfred Gonzalez</h4>
+        <div class="role">Dataset, detector &amp; on-robot tuning</div>
+        <p><span class="todo-inline">TODO: year, major, short bio</span></p>
+        <ul>
+          <li>Captured and labeled the tool image dataset. Trained the YOLO weights (about 250 images, 5 classes).</li>
+          <li>Led hardware tuning: gripper length, per-tool grasp offsets, confidence thresholds.</li>
+          <li>Set tag IDs and bin offsets. Tuned manipulation parameters.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="member">
+      <div class="photo">AM</div>
+      <div class="body">
+        <h4>Akira Murata</h4>
+        <div class="role">Architecture &amp; software lead</div>
+        <p><span class="todo-inline">TODO: year, major, short bio</span></p>
+        <ul>
+          <li>Designed the system architecture and set up the three ROS&nbsp;2 packages.</li>
+          <li>Wrote the first version of the perception, grasp-planning and pick-and-place code.</li>
+          <li>Added the fail-safe dry run, per-tool vertical offsets and observe-pose handling. Wrote the README and diagrams.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="member">
+      <div class="photo">ZP</div>
+      <div class="body">
+        <h4>Zoe Petty</h4>
+        <div class="role">Bin localization &amp; integration</div>
+        <p><span class="todo-inline">TODO: year, major, short bio</span></p>
+        <ul>
+          <li>Integrated the ArUco detector and bin localizer into the perception launch.</li>
+          <li>Reworked pick-and-place around AR-tag bins.</li>
+          <li>Tuned gripper offsets and lift height, and got the pliers grasp working.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="member">
+      <div class="photo">AV</div>
+      <div class="body">
+        <h4>Amrik Verma</h4>
+        <div class="role">AR tags &amp; multi-tool support</div>
+        <p><span class="todo-inline">TODO: year, major, short bio</span></p>
+        <ul>
+          <li>Added the AR-tag bin localizer and its tests.</li>
+          <li>Extended detection and grasp planning from three tools to five.</li>
+          <li>Set up the training dataset config, the tag dictionary and size, and the finger yaw offset.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 7. MATERIALS -->
+<section class="top" id="materials">
+  <div class="sec-num">07</div>
+  <h2>Additional materials</h2>
+
+  <div class="grid-2">
+    <div>
+      <h3 style="margin-top:0"><span class="q">7a</span>Code, launch files and config</h3>
+      <ul class="links">
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project">GitHub repository</a> <span class="desc">— everything below</span></li>
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project/tree/main/ros_workspaces/src/perception">perception/</a> <span class="desc">— detect_tools, sam_segmenter, process_pointcloud, estimate_pose, aruco_detector, bin_localizer, camera_tf</span></li>
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project/tree/main/ros_workspaces/src/grasp_planning">grasp_planning/</a> <span class="desc">— plan_grasp</span></li>
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project/tree/main/ros_workspaces/src/manipulation">manipulation/</a> <span class="desc">— pick_and_place, motion_planner, gripper_controller, planning_scene</span></li>
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project/blob/main/ros_workspaces/src/manipulation/launch/manipulation.launch.py">manipulation.launch.py</a> · <a href="https://github.com/LookoutItsABird/eecs106a-final-project/blob/main/ros_workspaces/src/perception/launch/perception.launch.py">perception.launch.py</a> · <a href="https://github.com/LookoutItsABird/eecs106a-final-project/blob/main/ros_workspaces/src/grasp_planning/launch/grasp_planning.launch.py">grasp_planning.launch.py</a></li>
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project/blob/main/ros_workspaces/src/grasp_planning/config/grasp_planning.yaml">grasp_planning.yaml</a> · <a href="https://github.com/LookoutItsABird/eecs106a-final-project/blob/main/ros_workspaces/src/manipulation/config/manipulation.yaml">manipulation.yaml</a> · <a href="https://github.com/LookoutItsABird/eecs106a-final-project/blob/main/ros_workspaces/src/manipulation/config/obstacles.yaml">obstacles.yaml</a> · <a href="https://github.com/LookoutItsABird/eecs106a-final-project/blob/main/ros_workspaces/src/perception/config/bins.yaml">bins.yaml</a> · <a href="https://github.com/LookoutItsABird/eecs106a-final-project/blob/main/ros_workspaces/src/perception/config/perception.yaml">perception.yaml</a></li>
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project/tree/main/ros_workspaces/training">training/</a> <span class="desc">— train.py, evaluate.py, dataset, tools_best.pt weights</span></li>
+        <li><span class="desc">URDF: none written; the arm model comes from <code>ur_description</code>, and our camera and gripper are modeled as attached boxes in obstacles.yaml.</span></li>
+      </ul>
+
+      <h3><span class="q">7b</span>CAD models</h3>
+      <p>We designed no custom hardware. The camera mount is the standard Lab&nbsp;5 mount, and the bins are off-the-shelf containers. <span class="todo-inline">TODO: link a file here if you made a tag holder or anything else.</span></p>
+    </div>
+    <div>
+      <h3 style="margin-top:0"><span class="q">7c</span>Data sheets and references</h3>
+      <ul class="links">
+        <li><a href="https://www.universal-robots.com/products/ur7e/">Universal Robots UR7e</a> <span class="desc">— arm specifications</span></li>
+        <li><a href="https://www.intelrealsense.com/depth-camera-d435/">Intel RealSense D435</a> <span class="desc">— camera product page and data sheet</span></li>
+        <li><span class="todo-inline">TODO: gripper data sheet (confirm model)</span></li>
+        <li><a href="https://docs.ultralytics.com/models/yolo11/">Ultralytics YOLO11</a> <span class="desc">— detector</span></li>
+        <li><a href="https://docs.ultralytics.com/models/sam-2/">SAM 2 (Ultralytics)</a> <span class="desc">— segmentation</span></li>
+        <li><a href="https://moveit.picknik.ai/humble/index.html">MoveIt 2 (Humble)</a> <span class="desc">— motion planning</span></li>
+        <li><a href="https://github.com/UniversalRobots/Universal_Robots_ROS2_Driver">UR ROS 2 driver</a> <span class="desc">— arm interface and ur_moveit_config</span></li>
+        <li><a href="https://github.com/IntelRealSense/realsense-ros">realsense-ros</a> <span class="desc">— camera driver</span></li>
+        <li><a href="https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html">OpenCV ArUco</a> <span class="desc">— tag detection</span></li>
+        <li><a href="https://universe.roboflow.com/tweak3/tweak4/dataset/1">Roboflow dataset</a> <span class="desc">— our labeled tool images (CC BY 4.0)</span></li>
+      </ul>
+
+      <h3><span class="q">7d</span>More videos, images and data</h3>
+      <ul class="links">
+        <li><span class="todo-inline">TODO: links to extra videos (single-tool runs, failure cases, dry run in RViz)</span></li>
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project/tree/main/ros_workspaces/training/tool_images">Raw wrist-camera captures</a> <span class="desc">— images taken from the observe pose</span></li>
+        <li><span class="todo-inline">TODO: detector evaluation (metrics.json, confusion matrix, PR curves)</span></li>
+      </ul>
+
+      <h3><span class="q">7e</span>Public links</h3>
+      <ul class="links">
+        <li><a href="https://github.com/LookoutItsABird/eecs106a-final-project">github.com/LookoutItsABird/eecs106a-final-project</a></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="inner">
+    <span>D.U.M.-E. III · EECS/ME C106A Introduction to Robotics · UC Berkeley · Fall 2026</span>
+    <span>Wilfred Gonzalez · Akira Murata · Zoe Petty · Amrik Verma · <a href="https://github.com/LookoutItsABird/eecs106a-final-project">GitHub</a></span>
+  </div>
+</footer>
+
+<script src="js/main.js"></script>
+</body>
+</html>
