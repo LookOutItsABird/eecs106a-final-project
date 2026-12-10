@@ -19,7 +19,7 @@
     # vertical nudge of the fingertips for each tool (m), added to the default grasp height
     # (halfway up the tool). Positive = grab higher, negative = lower. Never goes below
     # min_fingertip_above_table. Use float values (0.0, not 0).
-    grasp_z_offset_hex_key: 0.005 # 0.5cm
+    grasp_z_offset_hex_key: 0.003 # 0.5cm
     grasp_z_offset_hammer: 0.0
     grasp_z_offset_screwdriver: 0.0
     grasp_z_offset_pliers: -0.015 #-1cm
