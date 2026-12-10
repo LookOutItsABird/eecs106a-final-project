@@ -14,7 +14,7 @@
     grasp_offset_hex_key: -0.15
     grasp_offset_hammer: 0.25      # x points to the head, so negative = to the butt
     grasp_offset_screwdriver: 0.0    # centroid already sits on the bulky handle
-    grasp_offset_pliers: -0.1       # grab at the pivot
+    grasp_offset_pliers: -0.15       # grab at the pivot
     grasp_offset_measuring_tape: 0.0 # nearly square from above: always the middle
     # vertical nudge of the fingertips for each tool (m), added to the default grasp height
     # (halfway up the tool). Positive = grab higher, negative = lower. Never goes below
