@@ -94,7 +94,12 @@ class PickAndPlace(Node):
             if not math.isnan(val):
                 self.tool_drop_heights[t] = val
 
+<<<<<<< HEAD
         # Optional signed extra shift (m) along tool['yaw']; 0.0 = center exact tool['x'], tool['y']
+=======
+        # Optional signed extra shift (m) along tool['yaw'] (positive = shift toward handle/tail,
+        # negative = shift toward head); 0.0 = center the exact geometric center (tool['x'], tool['y']).
+>>>>>>> b6a900c5c6bf712c6652953b58f1fcded98a63f4
         self.hammer_extra_shift_m = float(param('hammer_head_shift_m', 0.0))
         if math.isnan(self.hammer_extra_shift_m):
             self.hammer_extra_shift_m = 0.0
@@ -277,9 +282,15 @@ class PickAndPlace(Node):
             return False
         quat, pick_yaw, _, _ = pick_res
 
+<<<<<<< HEAD
         # Vector in base_link from grasp point (plan.x, plan.y) to hammer's geometric center
         # (tool['x'], tool['y']). Rotating this vector by (place_yaw - pick_yaw) centers the
         # hammer in the bin for any 360-deg starting orientation and either 180-deg place yaw.
+=======
+        # Vector in base_link from the grasp point (plan.x, plan.y) to the hammer's
+        # geometric center (tool['x'], tool['y']). Rotating this vector by (place_yaw - pick_yaw)
+        # centers the hammer in the bin for ANY 360-deg starting orientation and either 180-deg place yaw.
+>>>>>>> b6a900c5c6bf712c6652953b58f1fcded98a63f4
         grasp_to_center_pick = (0.0, 0.0)
         if label == 'hammer':
             cx = float(tool.get('x', plan.x))
@@ -351,6 +362,7 @@ class PickAndPlace(Node):
         """(x, y, z, yaw) of the bin_<label> frame in base_link, or None if missing/stale."""
         frame = f'{self.bin_frame_prefix}{label}'
         try:
+<<<<<<< HEAD
             tf = self.tf_buffer.lookup_transform(self.planner.base_frame, frame, Time())
         except TransformException:
             return None
@@ -545,3 +557,6 @@ def main(args=None):
 
 if __name__ == '__main__':
     main()
+=======
+            tf = self.tf_buffer.lookup
+>>>>>>> b6a900c5c6bf712c6652953b58f1fcded98a63f4
