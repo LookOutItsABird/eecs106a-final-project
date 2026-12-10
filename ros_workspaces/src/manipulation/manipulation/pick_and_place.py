@@ -26,7 +26,7 @@ TOOLS = ('hex_key', 'hammer', 'screwdriver', 'pliers', 'measuring_tape')
 
 # Adjust between 0.0 and math.pi / 2 depending on whether your popsicle-stick tag's +X axis
 # is perpendicular (0.0) or parallel (math.pi / 2) to the Tupperware's long axis.
-BIN_LONG_AXIS_OFFSET = math.py / 2
+BIN_LONG_AXIS_OFFSET = math.pi / 2
 BIN_EXCLUSION_RADIUS_M = 0.16
 
 
@@ -135,6 +135,7 @@ class PickAndPlace(Node):
         self.status_pub = self.create_publisher(String, '/pick_status', 5)
 
         if self.auto_start:
+            self.requests.put('__observe__')
             for t in self.tools_to_pick:
                 self.requests.put(t)
         self.worker = threading.Thread(target=self.run, daemon=True)
@@ -151,9 +152,11 @@ class PickAndPlace(Node):
     def on_request(self, msg):
         label = msg.data.strip()
         if label == 'all':
+            self.requests.put('__observe__')
             for t in self.tools_to_pick:
                 self.requests.put(t)
         elif label in TOOLS:
+            self.requests.put('__observe__')
             self.requests.put(label)
         else:
             self.get_logger().warn(f'Unknown tool "{label}", expected one of {TOOLS} or "all"')
@@ -179,28 +182,51 @@ class PickAndPlace(Node):
                 label = self.requests.get(timeout=0.5)
             except queue.Empty:
                 continue
+            if label == '__observe__':
+                self.status('Moving to hardcoded observe pose')
+                if not self.move_to_observe():
+                    self.status('FAILED to reach observe pose — aborting queued requests')
+                    while not self.requests.empty():
+                        try:
+                            self.requests.get_nowait()
+                        except queue.Empty:
+                            break
+                continue
             ok = self.pick_and_place(label)
             self.status(f'{label}: {"done" if ok else "FAILED"}')
             if self.requests.empty():
                 self.status('Waiting for /pick_request')
 
     def _observe_pose(self):
-        if any(abs(v) > 1e-6 for v in self.observe_joints):
+        if len(self.observe_joints) == len(self.observe_joint_names) and any(
+                abs(v) > 1e-6 for v in self.observe_joints):
             js = JointState()
-            js.name = self.observe_joint_names
-            js.position = self.observe_joints
+            js.name = list(self.observe_joint_names)
+            js.position = list(self.observe_joints)
+            self.get_logger().info(
+                'Using configured observe_joints: ' + ', '.join(f'{p:.4f}' for p in js.position))
             return js
         js = self.planner.current_joints()
-        self.get_logger().info(
-            'Observe pose = current pose: ' + ', '.join(f'{p:.3f}' for p in js.position))
+        self.get_logger().warn(
+            'observe_joints was all zeros! Falling back to current pose: '
+            + ', '.join(f'{p:.4f}' for p in js.position))
         return js
+
+    def move_to_observe(self) -> bool:
+        """Move to self.observe and pause briefly so camera frames and TF settle."""
+        self.observe = self._observe_pose()
+        if not self.planner.move_to_joints(self.observe):
+            return False
+        time.sleep(0.5)
+        return True
 
     # ------------------------------------------------------------------ one tool
 
     def pick_and_place(self, label):
-        self.status(f'{label}: looking for it')
-        if not self.planner.move_to_joints(self.observe):
+        self.status(f'{label}: moving to observe pose')
+        if not self.move_to_observe():
             return False
+        self.status(f'{label}: looking for it')
         self._prepare_bins(label)
 
         tool = self.wait_for_tool(label)
