@@ -44,7 +44,7 @@ pick_and_place:
     place_drop_height_measuring_tape: 0.065
     place_drop_height_hex_key: 0.04
     # Optional manual override (m) if tool detection already reports the shifted head grasp point:
-    hammer_head_shift_m: 0.12
+    hammer_head_shift_m: 0.08
 
     # Observe pose: all zeros = wherever the arm is when the node starts (free-drive it to a
     # spot where the camera sees the whole table AND every bin tag, like Lab 5). Or fill in
