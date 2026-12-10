@@ -4,7 +4,7 @@ name: Deploy website
 
 on:
   push:
-    branches: [main]
+    branches: [zoe-branch]
     paths: ['docs/website/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
