@@ -112,7 +112,7 @@ class PickAndPlace(Node):
         self.detections_to_average = int(param('detections_to_average', 3))
         self.detection_timeout = float(param('detection_timeout', 15.0))
         self.settle_sec = float(param('settle_sec', 1.0))
-        self.min_confidence = float(param('min_confidence', 0.65))
+        self.min_confidence = float(param('min_confidence', 0.60))
         self.reach_box = [float(v) for v in param('reach_box', [-0.9, 0.9, -0.9, 0.9])]
 
         self.grasp_cfg = grasp_config_from_node(self)
