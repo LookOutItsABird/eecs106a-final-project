@@ -5,7 +5,7 @@
     gripper_length: 0.15         # wrist_3_link -> fingertips (m). Measure on your gripper!  0.16 (too far away)
     pre_grasp_clearance: 0.08        # fingertips start this far above the top of the tool
     min_fingertip_above_table: 0.004 # never go lower than this
-    lift_height: 0.12                # fingertips this far above the table while carrying
+    lift_height: 0.20                # fingertips this far above the table while carrying
     finger_yaw_offset: 1.5708          # rad; 1.5708 if the fingers close along wrist_3 x
     max_grasp_width: 0.085
     # where to grab each tool, as a fraction of tool length from its centroid along the tool's x axis

@@ -28,16 +28,16 @@ bin_localizer:
     bins:
       hex_key:
         tag_id: 1
-        offset_xyz: [0.0, 0.0, 0.01]    # EDIT
+        offset_xyz: [0.0, 0.0, 0.015]    # EDIT
       hammer:
         tag_id: 7
-        offset_xyz: [0.0, 0.0, 0.01]    # EDIT
+        offset_xyz: [0.0, 0.0, 0.015]    # EDIT
       screwdriver:
         tag_id: 1
-        offset_xyz: [0.0, 0.0, 0.01]    # EDIT
+        offset_xyz: [0.0, 0.0, 0.015]    # EDIT
       pliers:
         tag_id: 8
-        offset_xyz: [0.0, 0.0, 0.01]    # EDIT
+        offset_xyz: [0.0, 0.0, 0.015]    # EDIT
       measuring_tape:
         tag_id: 2
-        offset_xyz: [0.0, 0.0, 0.01]    # EDIT
+        offset_xyz: [0.0, 0.0, 0.015]    # EDIT
