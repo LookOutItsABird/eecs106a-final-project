@@ -27,7 +27,7 @@ TOOLS = ('hex_key', 'hammer', 'screwdriver', 'pliers', 'measuring_tape')
 # Adjust between 0.0 and math.pi / 2 depending on whether your popsicle-stick tag's +X axis
 # is perpendicular (0.0) or parallel (math.pi / 2) to the Tupperware's long axis.
 BIN_LONG_AXIS_OFFSET = math.pi / 2
-BIN_EXCLUSION_RADIUS_M = 0.16
+BIN_EXCLUSION_RADIUS_M = 0.0
 
 
 @dataclass
