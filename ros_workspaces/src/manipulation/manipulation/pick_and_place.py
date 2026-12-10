@@ -27,7 +27,7 @@ TOOLS = ('hex_key', 'hammer', 'screwdriver', 'pliers', 'measuring_tape')
 # Adjust between 0.0 and math.pi / 2 depending on whether your popsicle-stick tag's +X axis
 # is perpendicular (0.0) or parallel (math.pi / 2) to the Tupperware's long axis.
 BIN_LONG_AXIS_OFFSET = math.pi / 2
-BIN_EXCLUSION_RADIUS_M = 0.0
+BIN_EXCLUSION_RADIUS_M = 0.16
 
 
 @dataclass
@@ -52,6 +52,19 @@ def tool_xy_from_detection(det: dict):
     if 'x' in det and 'y' in det:
         return float(det['x']), float(det['y'])
     pose = det.get('pose') or det.get('position')
+    if isinstance(pose, dict):
+        pos = pose.get('position', pose)
+        if 'x' in pos and 'y' in pos:
+            return float(pos['x']), float(pos['y'])
+    return None
+
+
+def centroid_xy_from_tool(tool: dict):
+    """Return the full bounding-box/mask centroid (x, y) of the detected tool."""
+    for kx, ky in (('cx', 'cy'), ('center_x', 'center_y'), ('x', 'y')):
+        if kx in tool and ky in tool:
+            return float(tool[kx]), float(tool[ky])
+    pose = tool.get('pose') or tool.get('position')
     if isinstance(pose, dict):
         pos = pose.get('position', pose)
         if 'x' in pos and 'y' in pos:
@@ -87,7 +100,17 @@ class PickAndPlace(Node):
             spot = [float(v) for v in param(f'place_{t}', [float('nan')] * 2)]
             if len(spot) == 2 and not any(math.isnan(v) for v in spot):
                 self.place[t] = spot
+
         self.place_drop_height = float(param('place_drop_height', 0.09))
+        self.tool_drop_heights = {'hammer': 0.025}
+        for t in TOOLS:
+            val = float(param(f'place_drop_height_{t}', float('nan')))
+            if not math.isnan(val):
+                self.tool_drop_heights[t] = val
+
+        # Optional manual override (m) from hammer center to grasp point along gripper yaw
+        # if tool detection already reports the shifted grasp point; NaN = auto-compute from centroid.
+        self.hammer_head_shift_override = float(param('hammer_head_shift_m', float('nan')))
 
         self.use_bin_frames = bool(param('use_bin_frames', True))
         self.bin_frame_prefix = str(param('bin_frame_prefix', 'bin_'))
@@ -245,10 +268,15 @@ class PickAndPlace(Node):
         if drop is None:
             return False
 
+        drop_height = self.tool_drop_heights.get(label, self.place_drop_height)
         fingertip_offset = plan.fingertip_above_table + self.grasp_cfg.gripper_length
-        place_wrist_z = drop.floor_z + self.place_drop_height + fingertip_offset
+        place_wrist_z = drop.floor_z + drop_height + fingertip_offset
         if drop.is_bin:
-            hover_wrist_z = drop.floor_z + self.bin_clearance_height + fingertip_offset
+            hover_wrist_z = (
+                drop.floor_z
+                + max(self.bin_clearance_height, drop_height + 0.05)
+                + fingertip_offset
+            )
             transit_wrist_z = max(plan.lift_wrist_z, hover_wrist_z, place_wrist_z + 0.04)
         else:
             transit_wrist_z = plan.lift_wrist_z
@@ -257,12 +285,29 @@ class PickAndPlace(Node):
         where = f'bin_{label}' if drop.is_bin else f'place_{label}'
         self.get_logger().info(
             f'{label}: grasp at ({plan.x:.3f}, {plan.y:.3f}, {plan.fingertip_z:.3f}), '
-            f'drop-off {where} at ({drop.x:.3f}, {drop.y:.3f}), release wrist_z {place_wrist_z:.3f}')
+            f'drop-off {where} at ({drop.x:.3f}, {drop.y:.3f}), '
+            f'drop_height={drop_height:.3f} m, release wrist_z={place_wrist_z:.3f}')
 
-        quat = self._best_orientation(plan.x, plan.y, plan.pre_grasp_wrist_z, plan.gripper_yaws)
-        if quat is None:
+        pick_res = self._best_orientation(
+            plan.x, plan.y, plan.pre_grasp_wrist_z, plan.gripper_yaws)
+        if pick_res is None:
             self.status(f'{label}: no IK solution above the tool')
             return False
+        quat, pick_yaw, _, _ = pick_res
+
+        # Compute signed offset from hammer center to grasp point along the pick gripper yaw
+        # so the hammer's midpoint lands at (drop.x, drop.y) regardless of 180-deg place yaw.
+        shift_along_yaw = 0.0
+        if label == 'hammer':
+            if not math.isnan(self.hammer_head_shift_override):
+                shift_along_yaw = self.hammer_head_shift_override
+            else:
+                cxy = centroid_xy_from_tool(tool)
+                if cxy is not None:
+                    dx = plan.x - cxy[0]
+                    dy = plan.y - cxy[1]
+                    shift_along_yaw = dx * math.cos(pick_yaw) + dy * math.sin(pick_yaw)
+            self.get_logger().info(f'hammer: head-grasp shift along yaw = {shift_along_yaw:.3f} m')
 
         # Align the held tool parallel to the Tupperware's long axis (both 180-deg symmetric yaws)
         if drop.is_bin:
@@ -271,7 +316,8 @@ class PickAndPlace(Node):
         else:
             place_yaws = plan.gripper_yaws
 
-        if self._best_orientation(drop.x, drop.y, transit_wrist_z, place_yaws) is None:
+        if self._best_orientation(
+                drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_yaw) is None:
             self.status(f'{label}: no IK solution above its drop-off, not picking it up')
             return False
         mk = self.planner.make_pose
@@ -290,21 +336,23 @@ class PickAndPlace(Node):
         if not self._run_steps(label, steps):
             return False
 
-        place_quat = self._best_orientation(drop.x, drop.y, transit_wrist_z, place_yaws)
-        if place_quat is None:
+        place_res = self._best_orientation(
+            drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_yaw)
+        if place_res is None:
             self.status(f'{label}: no IK solution above the drop-off spot, still holding it')
             return False
+        place_quat, _, place_x, place_y = place_res
 
         self.status(f'{label}: placing')
         steps = [
             ('move to drop-off', lambda: self.planner.move_to_pose(
-                mk(drop.x, drop.y, transit_wrist_z, place_quat))),
+                mk(place_x, place_y, transit_wrist_z, place_quat))),
             ('lower above bin rim', lambda: self.planner.move_linear(
-                mk(drop.x, drop.y, place_wrist_z, place_quat),
+                mk(place_x, place_y, place_wrist_z, place_quat),
                 avoid_collisions=drop_collisions)),
             ('open gripper', self.gripper.open),
             ('go up', lambda: self.planner.move_linear(
-                mk(drop.x, drop.y, transit_wrist_z, place_quat),
+                mk(place_x, place_y, transit_wrist_z, place_quat),
                 avoid_collisions=drop_collisions)),
             ('return to observe pose', lambda: self.planner.move_to_joints(self.observe)),
         ]
@@ -439,17 +487,20 @@ class PickAndPlace(Node):
             time.sleep(0.1)
         return None
 
-    def _best_orientation(self, x, y, wrist_z, yaws):
+    def _best_orientation(self, x, y, wrist_z, yaws, shift_along_yaw=0.0):
         current = self.planner.current_joints()
         best, best_dist = None, float('inf')
         for yaw in yaws:
+            tx = x + shift_along_yaw * math.cos(yaw)
+            ty = y + shift_along_yaw * math.sin(yaw)
             quat = top_down_quaternion(yaw)
-            sol = self.planner.compute_ik(self.planner.make_pose(x, y, wrist_z, quat))
+            sol = self.planner.compute_ik(self.planner.make_pose(tx, ty, wrist_z, quat))
             if sol is None:
                 continue
             dist = joint_distance(sol, current)
             if dist < best_dist:
-                best, best_dist = quat, dist
+                best = (quat, yaw, tx, ty)
+                best_dist = dist
         return best
 
     def _in_reach(self, x, y):
