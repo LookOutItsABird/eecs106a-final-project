@@ -108,8 +108,8 @@ class PickAndPlace(Node):
             if not math.isnan(val):
                 self.tool_drop_heights[t] = val
 
-        # Optional manual override (m) from hammer center to grasp point along gripper yaw
-        # if tool detection already reports the shifted grasp point; NaN = auto-compute from centroid.
+        # Optional manual override (m) from hammer center to grasp point along the shaft axis
+        # (perpendicular to finger-closing yaw); NaN = auto-compute from centroid.
         self.hammer_head_shift_override = float(param('hammer_head_shift_m', float('nan')))
 
         self.use_bin_frames = bool(param('use_bin_frames', True))
@@ -131,8 +131,8 @@ class PickAndPlace(Node):
         self.grasp_cfg = grasp_config_from_node(self)
         self.planner = MotionPlanner(
             self,
-            velocity_scaling=float(param('velocity_scaling', 0.2)),
-            acceleration_scaling=float(param('acceleration_scaling', 0.2)),
+            velocity_scaling=min(1.0, max(0.01, float(param('velocity_scaling', 0.6)))),
+            acceleration_scaling=min(1.0, max(0.01, float(param('acceleration_scaling', 0.6)))),
             planning_time=float(param('planning_time', 5.0)),
             controller=param('controller', 'scaled_joint_trajectory_controller'),
             dry_run=self.dry_run)
@@ -312,19 +312,20 @@ class PickAndPlace(Node):
             return False
         quat, pick_yaw, _, _ = pick_res
 
-        # Compute signed offset from hammer center to grasp point along the pick gripper yaw
-        # so the hammer's midpoint lands at (drop.x, drop.y) regardless of 180-deg place yaw.
-        shift_along_yaw = 0.0
+        # Compute signed offset along the hammer shaft (perpendicular to finger-closing yaw)
+        # so the hammer's midpoint lands at (drop.x, drop.y) along the bin's long axis.
+        shift_along_shaft = 0.0
         if label == 'hammer':
             if not math.isnan(self.hammer_head_shift_override):
-                shift_along_yaw = self.hammer_head_shift_override
+                shift_along_shaft = self.hammer_head_shift_override
             else:
                 cxy = centroid_xy_from_tool(tool)
                 if cxy is not None:
                     dx = plan.x - cxy[0]
                     dy = plan.y - cxy[1]
-                    shift_along_yaw = dx * math.cos(pick_yaw) + dy * math.sin(pick_yaw)
-            self.get_logger().info(f'hammer: head-grasp shift along yaw = {shift_along_yaw:.3f} m')
+                    shaft_yaw = pick_yaw + math.pi / 2.0
+                    shift_along_shaft = dx * math.cos(shaft_yaw) + dy * math.sin(shaft_yaw)
+            self.get_logger().info(f'hammer: shaft shift = {shift_along_shaft:.3f} m')
 
         # Align the held tool parallel to the Tupperware's long axis (both 180-deg symmetric yaws)
         if drop.is_bin:
@@ -334,7 +335,7 @@ class PickAndPlace(Node):
             place_yaws = plan.gripper_yaws
 
         if self._best_orientation(
-                drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_yaw) is None:
+                drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_shaft) is None:
             self.status(f'{label}: no IK solution above its drop-off, not picking it up')
             return False
         mk = self.planner.make_pose
@@ -354,7 +355,7 @@ class PickAndPlace(Node):
             return False
 
         place_res = self._best_orientation(
-            drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_yaw)
+            drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_shaft)
         if place_res is None:
             self.status(f'{label}: no IK solution above the drop-off spot, still holding it')
             return False
@@ -534,12 +535,14 @@ class PickAndPlace(Node):
             time.sleep(0.1)
         return False
 
-    def _best_orientation(self, x, y, wrist_z, yaws, shift_along_yaw=0.0):
+    def _best_orientation(self, x, y, wrist_z, yaws, shift_along_shaft=0.0):
         current = self.planner.current_joints()
         best, best_dist = None, float('inf')
         for yaw in yaws:
-            tx = x + shift_along_yaw * math.cos(yaw)
-            ty = y + shift_along_yaw * math.sin(yaw)
+            # Tool shaft runs perpendicular (+pi/2) to the finger-closing yaw
+            shaft_yaw = yaw + math.pi / 2.0
+            tx = x + shift_along_shaft * math.cos(shaft_yaw)
+            ty = y + shift_along_shaft * math.sin(shaft_yaw)
             quat = top_down_quaternion(yaw)
             sol = self.planner.compute_ik(self.planner.make_pose(tx, ty, wrist_z, quat))
             if sol is None:
