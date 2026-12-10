@@ -48,23 +48,10 @@ def yaw_from_quaternion(q) -> float:
 
 
 def tool_xy_from_detection(det: dict):
-    """Extract (x, y) in base_link from a /tool_detections entry regardless of schema variant."""
+    """Extract (x, y) in base_link from a /tool_detections entry."""
     if 'x' in det and 'y' in det:
         return float(det['x']), float(det['y'])
     pose = det.get('pose') or det.get('position')
-    if isinstance(pose, dict):
-        pos = pose.get('position', pose)
-        if 'x' in pos and 'y' in pos:
-            return float(pos['x']), float(pos['y'])
-    return None
-
-
-def centroid_xy_from_tool(tool: dict):
-    """Return the full bounding-box/mask centroid (x, y) of the detected tool."""
-    for kx, ky in (('cx', 'cy'), ('center_x', 'center_y'), ('x', 'y')):
-        if kx in tool and ky in tool:
-            return float(tool[kx]), float(tool[ky])
-    pose = tool.get('pose') or tool.get('position')
     if isinstance(pose, dict):
         pos = pose.get('position', pose)
         if 'x' in pos and 'y' in pos:
@@ -92,8 +79,7 @@ class PickAndPlace(Node):
         self.observe_joint_names = list(param('observe_joint_names', [
             'shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
             'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']))
-        self.observe_joints = [float(v) for v in param('observe_joints', [
-            4.7697, -1.7816, -1.7443, -1.2804, 1.5721, -3.0696])]
+        self.observe_joints = [float(v) for v in param('observe_joints', [0.0] * 6)]
 
         self.place = {}
         for t in TOOLS:
@@ -108,9 +94,10 @@ class PickAndPlace(Node):
             if not math.isnan(val):
                 self.tool_drop_heights[t] = val
 
-        # Optional manual override (m) from hammer center to grasp point along the shaft axis
-        # (perpendicular to finger-closing yaw); NaN = auto-compute from centroid.
-        self.hammer_head_shift_override = float(param('hammer_head_shift_m', float('nan')))
+        # Optional signed extra shift (m) along tool['yaw']; 0.0 = center exact tool['x'], tool['y']
+        self.hammer_extra_shift_m = float(param('hammer_head_shift_m', 0.0))
+        if math.isnan(self.hammer_extra_shift_m):
+            self.hammer_extra_shift_m = 0.0
 
         self.use_bin_frames = bool(param('use_bin_frames', True))
         self.bin_frame_prefix = str(param('bin_frame_prefix', 'bin_'))
@@ -131,8 +118,8 @@ class PickAndPlace(Node):
         self.grasp_cfg = grasp_config_from_node(self)
         self.planner = MotionPlanner(
             self,
-            velocity_scaling=min(1.0, max(0.01, float(param('velocity_scaling', 0.6)))),
-            acceleration_scaling=min(1.0, max(0.01, float(param('acceleration_scaling', 0.6)))),
+            velocity_scaling=min(1.0, max(0.01, float(param('velocity_scaling', 0.65)))),
+            acceleration_scaling=min(1.0, max(0.01, float(param('acceleration_scaling', 0.65)))),
             planning_time=float(param('planning_time', 5.0)),
             controller=param('controller', 'scaled_joint_trajectory_controller'),
             dry_run=self.dry_run)
@@ -158,7 +145,6 @@ class PickAndPlace(Node):
         self.status_pub = self.create_publisher(String, '/pick_status', 5)
 
         if self.auto_start:
-            self.requests.put('__observe__')
             self.requests.put('__all__')
         self.worker = threading.Thread(target=self.run, daemon=True)
         self.worker.start()
@@ -174,10 +160,8 @@ class PickAndPlace(Node):
     def on_request(self, msg):
         label = msg.data.strip()
         if label == 'all':
-            self.requests.put('__observe__')
             self.requests.put('__all__')
         elif label in TOOLS:
-            self.requests.put('__observe__')
             self.requests.put(label)
         else:
             self.get_logger().warn(f'Unknown tool "{label}", expected one of {TOOLS} or "all"')
@@ -196,23 +180,13 @@ class PickAndPlace(Node):
             return
         self.planner.activate_trajectory_controller()
         self.observe = self._observe_pose()
+        self.planner.move_to_joints(self.observe)
         self.status('Ready')
 
         while rclpy.ok():
             try:
                 label = self.requests.get(timeout=0.5)
             except queue.Empty:
-                continue
-
-            if label == '__observe__':
-                self.status('Moving to hardcoded observe pose')
-                if not self.move_to_observe():
-                    self.status('FAILED to reach observe pose — aborting queued requests')
-                    while not self.requests.empty():
-                        try:
-                            self.requests.get_nowait()
-                        except queue.Empty:
-                            break
                 continue
 
             if label == '__all__':
@@ -252,20 +226,11 @@ class PickAndPlace(Node):
             + ', '.join(f'{p:.4f}' for p in js.position))
         return js
 
-    def move_to_observe(self) -> bool:
-        """Move to self.observe and pause briefly so camera frames and TF settle."""
-        self.observe = self._observe_pose()
-        if not self.planner.move_to_joints(self.observe):
-            return False
-        time.sleep(0.5)
-        return True
-
     # ------------------------------------------------------------------ one tool
 
     def pick_and_place(self, label):
-        self.status(f'{label}: moving to observe pose')
-        if not self.move_to_observe():
-            return False
+        self.planner.move_to_joints(self.observe)
+        time.sleep(0.5)
         self.status(f'{label}: looking for it')
         self._prepare_bins(label)
 
@@ -312,22 +277,24 @@ class PickAndPlace(Node):
             return False
         quat, pick_yaw, _, _ = pick_res
 
-        # Compute signed offset along the hammer shaft (perpendicular to finger-closing yaw)
-        # so the hammer's midpoint lands at (drop.x, drop.y) along the bin's long axis.
-        shift_along_shaft = 0.0
+        # Vector in base_link from grasp point (plan.x, plan.y) to hammer's geometric center
+        # (tool['x'], tool['y']). Rotating this vector by (place_yaw - pick_yaw) centers the
+        # hammer in the bin for any 360-deg starting orientation and either 180-deg place yaw.
+        grasp_to_center_pick = (0.0, 0.0)
         if label == 'hammer':
-            if not math.isnan(self.hammer_head_shift_override):
-                shift_along_shaft = self.hammer_head_shift_override
-            else:
-                cxy = centroid_xy_from_tool(tool)
-                if cxy is not None:
-                    dx = plan.x - cxy[0]
-                    dy = plan.y - cxy[1]
-                    shaft_yaw = pick_yaw + math.pi / 2.0
-                    shift_along_shaft = dx * math.cos(shaft_yaw) + dy * math.sin(shaft_yaw)
-            self.get_logger().info(f'hammer: shaft shift = {shift_along_shaft:.3f} m')
+            cx = float(tool.get('x', plan.x))
+            cy = float(tool.get('y', plan.y))
+            vx = cx - plan.x
+            vy = cy - plan.y
+            if abs(self.hammer_extra_shift_m) > 1e-6 and 'yaw' in tool:
+                tyaw = float(tool['yaw'])
+                vx += self.hammer_extra_shift_m * math.cos(tyaw)
+                vy += self.hammer_extra_shift_m * math.sin(tyaw)
+            grasp_to_center_pick = (vx, vy)
+            self.get_logger().info(
+                f'hammer: tool_center=({cx:.3f}, {cy:.3f}), grasp=({plan.x:.3f}, {plan.y:.3f}), '
+                f'pick_grasp_to_center=({vx:.3f}, {vy:.3f}) m')
 
-        # Align the held tool parallel to the Tupperware's long axis (both 180-deg symmetric yaws)
         if drop.is_bin:
             base_bin_yaw = drop.yaw + BIN_LONG_AXIS_OFFSET + self.grasp_cfg.finger_yaw_offset
             place_yaws = [base_bin_yaw, base_bin_yaw + math.pi]
@@ -335,7 +302,8 @@ class PickAndPlace(Node):
             place_yaws = plan.gripper_yaws
 
         if self._best_orientation(
-                drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_shaft) is None:
+                drop.x, drop.y, transit_wrist_z, place_yaws,
+                pick_yaw=pick_yaw, grasp_to_center=grasp_to_center_pick) is None:
             self.status(f'{label}: no IK solution above its drop-off, not picking it up')
             return False
         mk = self.planner.make_pose
@@ -355,7 +323,8 @@ class PickAndPlace(Node):
             return False
 
         place_res = self._best_orientation(
-            drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_shaft)
+            drop.x, drop.y, transit_wrist_z, place_yaws,
+            pick_yaw=pick_yaw, grasp_to_center=grasp_to_center_pick)
         if place_res is None:
             self.status(f'{label}: no IK solution above the drop-off spot, still holding it')
             return False
@@ -535,14 +504,16 @@ class PickAndPlace(Node):
             time.sleep(0.1)
         return False
 
-    def _best_orientation(self, x, y, wrist_z, yaws, shift_along_shaft=0.0):
+    def _best_orientation(self, x, y, wrist_z, yaws, pick_yaw=0.0, grasp_to_center=(0.0, 0.0)):
         current = self.planner.current_joints()
         best, best_dist = None, float('inf')
+        vx, vy = grasp_to_center
         for yaw in yaws:
-            # Tool shaft runs perpendicular (+pi/2) to the finger-closing yaw
-            shaft_yaw = yaw + math.pi / 2.0
-            tx = x + shift_along_shaft * math.cos(shaft_yaw)
-            ty = y + shift_along_shaft * math.sin(shaft_yaw)
+            d_yaw = yaw - pick_yaw
+            rot_vx = vx * math.cos(d_yaw) - vy * math.sin(d_yaw)
+            rot_vy = vx * math.sin(d_yaw) + vy * math.cos(d_yaw)
+            tx = x - rot_vx
+            ty = y - rot_vy
             quat = top_down_quaternion(yaw)
             sol = self.planner.compute_ik(self.planner.make_pose(tx, ty, wrist_z, quat))
             if sol is None:
