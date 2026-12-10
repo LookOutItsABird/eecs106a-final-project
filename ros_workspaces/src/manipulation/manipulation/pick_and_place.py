@@ -101,8 +101,8 @@ class PickAndPlace(Node):
             if len(spot) == 2 and not any(math.isnan(v) for v in spot):
                 self.place[t] = spot
 
-        self.place_drop_height = float(param('place_drop_height', 0.09))
-        self.tool_drop_heights = {'hammer': 0.025}
+        self.place_drop_height = float(param('place_drop_height', 0.085))
+        self.tool_drop_heights = {'hammer': 0.015}
         for t in TOOLS:
             val = float(param(f'place_drop_height_{t}', float('nan')))
             if not math.isnan(val):
@@ -116,7 +116,7 @@ class PickAndPlace(Node):
         self.bin_frame_prefix = str(param('bin_frame_prefix', 'bin_'))
         self.bin_frame_max_age = float(param('bin_frame_max_age', 30.0))
         self.bin_lock_service = str(param('bin_lock_service', '/bin_localizer/lock_bins'))
-        self.bin_clearance_height = float(param('bin_clearance_height', 0.14))
+        self.bin_clearance_height = float(param('bin_clearance_height', 0.16))
         self.bin_z_tolerance = float(param('bin_z_tolerance', 0.15))
         self.bin_check_collisions = bool(param('bin_check_collisions', False))
         self.bin_wait_sec = float(param('bin_wait_sec', 10.0))
@@ -125,14 +125,14 @@ class PickAndPlace(Node):
         self.detections_to_average = int(param('detections_to_average', 3))
         self.detection_timeout = float(param('detection_timeout', 15.0))
         self.settle_sec = float(param('settle_sec', 1.0))
-        self.min_confidence = float(param('min_confidence', 0.60))
+        self.min_confidence = float(param('min_confidence', 0.65))
         self.reach_box = [float(v) for v in param('reach_box', [-0.9, 0.9, -0.9, 0.9])]
 
         self.grasp_cfg = grasp_config_from_node(self)
         self.planner = MotionPlanner(
             self,
-            velocity_scaling=float(param('velocity_scaling', 0.25)),
-            acceleration_scaling=float(param('acceleration_scaling', 0.25)),
+            velocity_scaling=float(param('velocity_scaling', 0.2)),
+            acceleration_scaling=float(param('acceleration_scaling', 0.2)),
             planning_time=float(param('planning_time', 5.0)),
             controller=param('controller', 'scaled_joint_trajectory_controller'),
             dry_run=self.dry_run)
@@ -159,8 +159,7 @@ class PickAndPlace(Node):
 
         if self.auto_start:
             self.requests.put('__observe__')
-            for t in self.tools_to_pick:
-                self.requests.put(t)
+            self.requests.put('__all__')
         self.worker = threading.Thread(target=self.run, daemon=True)
         self.worker.start()
 
@@ -176,8 +175,7 @@ class PickAndPlace(Node):
         label = msg.data.strip()
         if label == 'all':
             self.requests.put('__observe__')
-            for t in self.tools_to_pick:
-                self.requests.put(t)
+            self.requests.put('__all__')
         elif label in TOOLS:
             self.requests.put('__observe__')
             self.requests.put(label)
@@ -205,6 +203,7 @@ class PickAndPlace(Node):
                 label = self.requests.get(timeout=0.5)
             except queue.Empty:
                 continue
+
             if label == '__observe__':
                 self.status('Moving to hardcoded observe pose')
                 if not self.move_to_observe():
@@ -215,6 +214,24 @@ class PickAndPlace(Node):
                         except queue.Empty:
                             break
                 continue
+
+            if label == '__all__':
+                for tool_label in self.tools_to_pick:
+                    if not rclpy.ok():
+                        break
+                    while rclpy.ok():
+                        ok = self.pick_and_place(tool_label)
+                        self.status(f'{tool_label}: {"done" if ok else "FAILED"}')
+                        if not ok:
+                            break
+                        if not self.has_tool_in_workspace(tool_label, check_sec=1.5):
+                            break
+                        self.get_logger().info(
+                            f'{tool_label}: another instance detected in workspace, picking it too')
+                if self.requests.empty():
+                    self.status('Waiting for /pick_request')
+                continue
+
             ok = self.pick_and_place(label)
             self.status(f'{label}: {"done" if ok else "FAILED"}')
             if self.requests.empty():
@@ -486,6 +503,36 @@ class PickAndPlace(Node):
                 return average_tool_poses(seen[-self.detections_to_average:])
             time.sleep(0.1)
         return None
+
+    def has_tool_in_workspace(self, label, check_sec=1.5) -> bool:
+        """Return True if at least one instance of ``label`` is still visible outside all bins."""
+        time.sleep(self.settle_sec)
+        since = time.time()
+        deadline = since + check_sec
+        bin_xy = self._all_located_bin_xy()
+
+        while time.time() < deadline and rclpy.ok():
+            with self._det_lock:
+                fresh = [tools for t, tools in self._detections if t >= since]
+            hits = 0
+            for tools in fresh:
+                for det in tools:
+                    if det.get('label') != label:
+                        continue
+                    if det.get('confidence', 1) < self.min_confidence:
+                        continue
+                    xy = tool_xy_from_detection(det)
+                    if xy is not None and any(
+                        math.hypot(xy[0] - bx, xy[1] - by) < BIN_EXCLUSION_RADIUS_M
+                        for bx, by in bin_xy
+                    ):
+                        continue
+                    hits += 1
+                    break
+            if hits >= 2:
+                return True
+            time.sleep(0.1)
+        return False
 
     def _best_orientation(self, x, y, wrist_z, yaws, shift_along_yaw=0.0):
         current = self.planner.current_joints()
