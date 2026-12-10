@@ -22,5 +22,5 @@
     grasp_z_offset_hex_key: 0.005 # 0.5cm
     grasp_z_offset_hammer: 0.0
     grasp_z_offset_screwdriver: 0.0
-    grasp_z_offset_pliers: -0.0125 #-1cm
-    grasp_z_offset_measuring_tape: 0.0
+    grasp_z_offset_pliers: -0.015 #-1cm
+    grasp_z_offset_measuring_tape: 0.015 # 5cm
