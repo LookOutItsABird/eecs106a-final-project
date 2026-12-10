@@ -198,7 +198,7 @@ class PickAndPlace(Node):
                         self.status(f'{tool_label}: {"done" if ok else "FAILED"}')
                         if not ok:
                             break
-                        if not self.has_tool_in_workspace(tool_label, check_sec=1.5):
+                        if not self.has_tool_in_workspace(tool_label, check_sec=3.0):
                             break
                         self.get_logger().info(
                             f'{tool_label}: another instance detected in workspace, picking it too')
@@ -443,7 +443,7 @@ class PickAndPlace(Node):
         return True
 
     def wait_for_tool(self, label):
-        """Average detections of ``label`` while ignoring tools already inside any bin."""
+        """Average detections of one physical instance of ``label`` outside all bins."""
         time.sleep(self.settle_sec)
         since = time.time()
         deadline = since + self.detection_timeout
@@ -453,6 +453,7 @@ class PickAndPlace(Node):
             with self._det_lock:
                 fresh = [tools for t, tools in self._detections if t >= since]
             seen = []
+            anchor_xy = None
             for tools in fresh:
                 matches = []
                 for det in tools:
@@ -466,15 +467,21 @@ class PickAndPlace(Node):
                         for bx, by in bin_xy
                     ):
                         continue
+                    if anchor_xy is not None and xy is not None:
+                        if math.hypot(xy[0] - anchor_xy[0], xy[1] - anchor_xy[1]) > 0.06:
+                            continue
                     matches.append(det)
                 if matches:
-                    seen.append(max(matches, key=lambda t: t.get('confidence', 0)))
+                    best = max(matches, key=lambda t: t.get('confidence', 0))
+                    if anchor_xy is None:
+                        anchor_xy = tool_xy_from_detection(best)
+                    seen.append(best)
             if len(seen) >= self.detections_to_average:
                 return average_tool_poses(seen[-self.detections_to_average:])
             time.sleep(0.1)
         return None
 
-    def has_tool_in_workspace(self, label, check_sec=1.5) -> bool:
+    def has_tool_in_workspace(self, label, check_sec=3.0) -> bool:
         """Return True if at least one instance of ``label`` is still visible outside all bins."""
         time.sleep(self.settle_sec)
         since = time.time()
@@ -484,7 +491,6 @@ class PickAndPlace(Node):
         while time.time() < deadline and rclpy.ok():
             with self._det_lock:
                 fresh = [tools for t, tools in self._detections if t >= since]
-            hits = 0
             for tools in fresh:
                 for det in tools:
                     if det.get('label') != label:
@@ -497,10 +503,7 @@ class PickAndPlace(Node):
                         for bx, by in bin_xy
                     ):
                         continue
-                    hits += 1
-                    break
-            if hits >= 2:
-                return True
+                    return True
             time.sleep(0.1)
         return False
 
