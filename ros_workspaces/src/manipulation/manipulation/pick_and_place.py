@@ -27,7 +27,7 @@ TOOLS = ('hex_key', 'hammer', 'screwdriver', 'pliers', 'measuring_tape')
 # Adjust between 0.0 and math.pi / 2 depending on whether your popsicle-stick tag's +X axis
 # is perpendicular (0.0) or parallel (math.pi / 2) to the Tupperware's long axis.
 BIN_LONG_AXIS_OFFSET = math.pi / 2
-BIN_EXCLUSION_RADIUS_M = 0.0
+BIN_EXCLUSION_RADIUS_M = 0.16
 
 
 @dataclass
@@ -52,6 +52,19 @@ def tool_xy_from_detection(det: dict):
     if 'x' in det and 'y' in det:
         return float(det['x']), float(det['y'])
     pose = det.get('pose') or det.get('position')
+    if isinstance(pose, dict):
+        pos = pose.get('position', pose)
+        if 'x' in pos and 'y' in pos:
+            return float(pos['x']), float(pos['y'])
+    return None
+
+
+def centroid_xy_from_tool(tool: dict):
+    """Return the full bounding-box/mask centroid (x, y) of the detected tool."""
+    for kx, ky in (('cx', 'cy'), ('center_x', 'center_y'), ('x', 'y')):
+        if kx in tool and ky in tool:
+            return float(tool[kx]), float(tool[ky])
+    pose = tool.get('pose') or tool.get('position')
     if isinstance(pose, dict):
         pos = pose.get('position', pose)
         if 'x' in pos and 'y' in pos:
@@ -87,13 +100,23 @@ class PickAndPlace(Node):
             spot = [float(v) for v in param(f'place_{t}', [float('nan')] * 2)]
             if len(spot) == 2 and not any(math.isnan(v) for v in spot):
                 self.place[t] = spot
-        self.place_drop_height = float(param('place_drop_height', 0.09))
+
+        self.place_drop_height = float(param('place_drop_height', 0.085))
+        self.tool_drop_heights = {'hammer': 0.015}
+        for t in TOOLS:
+            val = float(param(f'place_drop_height_{t}', float('nan')))
+            if not math.isnan(val):
+                self.tool_drop_heights[t] = val
+
+        # Optional manual override (m) from hammer center to grasp point along the shaft axis
+        # (perpendicular to finger-closing yaw); NaN = auto-compute from centroid.
+        self.hammer_head_shift_override = float(param('hammer_head_shift_m', float('nan')))
 
         self.use_bin_frames = bool(param('use_bin_frames', True))
         self.bin_frame_prefix = str(param('bin_frame_prefix', 'bin_'))
         self.bin_frame_max_age = float(param('bin_frame_max_age', 30.0))
         self.bin_lock_service = str(param('bin_lock_service', '/bin_localizer/lock_bins'))
-        self.bin_clearance_height = float(param('bin_clearance_height', 0.14))
+        self.bin_clearance_height = float(param('bin_clearance_height', 0.16))
         self.bin_z_tolerance = float(param('bin_z_tolerance', 0.15))
         self.bin_check_collisions = bool(param('bin_check_collisions', False))
         self.bin_wait_sec = float(param('bin_wait_sec', 10.0))
@@ -102,14 +125,14 @@ class PickAndPlace(Node):
         self.detections_to_average = int(param('detections_to_average', 3))
         self.detection_timeout = float(param('detection_timeout', 15.0))
         self.settle_sec = float(param('settle_sec', 1.0))
-        self.min_confidence = float(param('min_confidence', 0.60))
+        self.min_confidence = float(param('min_confidence', 0.65))
         self.reach_box = [float(v) for v in param('reach_box', [-0.9, 0.9, -0.9, 0.9])]
 
         self.grasp_cfg = grasp_config_from_node(self)
         self.planner = MotionPlanner(
             self,
-            velocity_scaling=float(param('velocity_scaling', 0.25)),
-            acceleration_scaling=float(param('acceleration_scaling', 0.25)),
+            velocity_scaling=min(1.0, max(0.01, float(param('velocity_scaling', 0.6)))),
+            acceleration_scaling=min(1.0, max(0.01, float(param('acceleration_scaling', 0.6)))),
             planning_time=float(param('planning_time', 5.0)),
             controller=param('controller', 'scaled_joint_trajectory_controller'),
             dry_run=self.dry_run)
@@ -136,8 +159,7 @@ class PickAndPlace(Node):
 
         if self.auto_start:
             self.requests.put('__observe__')
-            for t in self.tools_to_pick:
-                self.requests.put(t)
+            self.requests.put('__all__')
         self.worker = threading.Thread(target=self.run, daemon=True)
         self.worker.start()
 
@@ -153,8 +175,7 @@ class PickAndPlace(Node):
         label = msg.data.strip()
         if label == 'all':
             self.requests.put('__observe__')
-            for t in self.tools_to_pick:
-                self.requests.put(t)
+            self.requests.put('__all__')
         elif label in TOOLS:
             self.requests.put('__observe__')
             self.requests.put(label)
@@ -182,6 +203,7 @@ class PickAndPlace(Node):
                 label = self.requests.get(timeout=0.5)
             except queue.Empty:
                 continue
+
             if label == '__observe__':
                 self.status('Moving to hardcoded observe pose')
                 if not self.move_to_observe():
@@ -192,6 +214,24 @@ class PickAndPlace(Node):
                         except queue.Empty:
                             break
                 continue
+
+            if label == '__all__':
+                for tool_label in self.tools_to_pick:
+                    if not rclpy.ok():
+                        break
+                    while rclpy.ok():
+                        ok = self.pick_and_place(tool_label)
+                        self.status(f'{tool_label}: {"done" if ok else "FAILED"}')
+                        if not ok:
+                            break
+                        if not self.has_tool_in_workspace(tool_label, check_sec=1.5):
+                            break
+                        self.get_logger().info(
+                            f'{tool_label}: another instance detected in workspace, picking it too')
+                if self.requests.empty():
+                    self.status('Waiting for /pick_request')
+                continue
+
             ok = self.pick_and_place(label)
             self.status(f'{label}: {"done" if ok else "FAILED"}')
             if self.requests.empty():
@@ -245,10 +285,15 @@ class PickAndPlace(Node):
         if drop is None:
             return False
 
+        drop_height = self.tool_drop_heights.get(label, self.place_drop_height)
         fingertip_offset = plan.fingertip_above_table + self.grasp_cfg.gripper_length
-        place_wrist_z = drop.floor_z + self.place_drop_height + fingertip_offset
+        place_wrist_z = drop.floor_z + drop_height + fingertip_offset
         if drop.is_bin:
-            hover_wrist_z = drop.floor_z + self.bin_clearance_height + fingertip_offset
+            hover_wrist_z = (
+                drop.floor_z
+                + max(self.bin_clearance_height, drop_height + 0.05)
+                + fingertip_offset
+            )
             transit_wrist_z = max(plan.lift_wrist_z, hover_wrist_z, place_wrist_z + 0.04)
         else:
             transit_wrist_z = plan.lift_wrist_z
@@ -257,12 +302,30 @@ class PickAndPlace(Node):
         where = f'bin_{label}' if drop.is_bin else f'place_{label}'
         self.get_logger().info(
             f'{label}: grasp at ({plan.x:.3f}, {plan.y:.3f}, {plan.fingertip_z:.3f}), '
-            f'drop-off {where} at ({drop.x:.3f}, {drop.y:.3f}), release wrist_z {place_wrist_z:.3f}')
+            f'drop-off {where} at ({drop.x:.3f}, {drop.y:.3f}), '
+            f'drop_height={drop_height:.3f} m, release wrist_z={place_wrist_z:.3f}')
 
-        quat = self._best_orientation(plan.x, plan.y, plan.pre_grasp_wrist_z, plan.gripper_yaws)
-        if quat is None:
+        pick_res = self._best_orientation(
+            plan.x, plan.y, plan.pre_grasp_wrist_z, plan.gripper_yaws)
+        if pick_res is None:
             self.status(f'{label}: no IK solution above the tool')
             return False
+        quat, pick_yaw, _, _ = pick_res
+
+        # Compute signed offset along the hammer shaft (perpendicular to finger-closing yaw)
+        # so the hammer's midpoint lands at (drop.x, drop.y) along the bin's long axis.
+        shift_along_shaft = 0.0
+        if label == 'hammer':
+            if not math.isnan(self.hammer_head_shift_override):
+                shift_along_shaft = self.hammer_head_shift_override
+            else:
+                cxy = centroid_xy_from_tool(tool)
+                if cxy is not None:
+                    dx = plan.x - cxy[0]
+                    dy = plan.y - cxy[1]
+                    shaft_yaw = pick_yaw + math.pi / 2.0
+                    shift_along_shaft = dx * math.cos(shaft_yaw) + dy * math.sin(shaft_yaw)
+            self.get_logger().info(f'hammer: shaft shift = {shift_along_shaft:.3f} m')
 
         # Align the held tool parallel to the Tupperware's long axis (both 180-deg symmetric yaws)
         if drop.is_bin:
@@ -271,7 +334,8 @@ class PickAndPlace(Node):
         else:
             place_yaws = plan.gripper_yaws
 
-        if self._best_orientation(drop.x, drop.y, transit_wrist_z, place_yaws) is None:
+        if self._best_orientation(
+                drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_shaft) is None:
             self.status(f'{label}: no IK solution above its drop-off, not picking it up')
             return False
         mk = self.planner.make_pose
@@ -290,21 +354,23 @@ class PickAndPlace(Node):
         if not self._run_steps(label, steps):
             return False
 
-        place_quat = self._best_orientation(drop.x, drop.y, transit_wrist_z, place_yaws)
-        if place_quat is None:
+        place_res = self._best_orientation(
+            drop.x, drop.y, transit_wrist_z, place_yaws, shift_along_shaft)
+        if place_res is None:
             self.status(f'{label}: no IK solution above the drop-off spot, still holding it')
             return False
+        place_quat, _, place_x, place_y = place_res
 
         self.status(f'{label}: placing')
         steps = [
             ('move to drop-off', lambda: self.planner.move_to_pose(
-                mk(drop.x, drop.y, transit_wrist_z, place_quat))),
+                mk(place_x, place_y, transit_wrist_z, place_quat))),
             ('lower above bin rim', lambda: self.planner.move_linear(
-                mk(drop.x, drop.y, place_wrist_z, place_quat),
+                mk(place_x, place_y, place_wrist_z, place_quat),
                 avoid_collisions=drop_collisions)),
             ('open gripper', self.gripper.open),
             ('go up', lambda: self.planner.move_linear(
-                mk(drop.x, drop.y, transit_wrist_z, place_quat),
+                mk(place_x, place_y, transit_wrist_z, place_quat),
                 avoid_collisions=drop_collisions)),
             ('return to observe pose', lambda: self.planner.move_to_joints(self.observe)),
         ]
@@ -439,17 +505,52 @@ class PickAndPlace(Node):
             time.sleep(0.1)
         return None
 
-    def _best_orientation(self, x, y, wrist_z, yaws):
+    def has_tool_in_workspace(self, label, check_sec=1.5) -> bool:
+        """Return True if at least one instance of ``label`` is still visible outside all bins."""
+        time.sleep(self.settle_sec)
+        since = time.time()
+        deadline = since + check_sec
+        bin_xy = self._all_located_bin_xy()
+
+        while time.time() < deadline and rclpy.ok():
+            with self._det_lock:
+                fresh = [tools for t, tools in self._detections if t >= since]
+            hits = 0
+            for tools in fresh:
+                for det in tools:
+                    if det.get('label') != label:
+                        continue
+                    if det.get('confidence', 1) < self.min_confidence:
+                        continue
+                    xy = tool_xy_from_detection(det)
+                    if xy is not None and any(
+                        math.hypot(xy[0] - bx, xy[1] - by) < BIN_EXCLUSION_RADIUS_M
+                        for bx, by in bin_xy
+                    ):
+                        continue
+                    hits += 1
+                    break
+            if hits >= 2:
+                return True
+            time.sleep(0.1)
+        return False
+
+    def _best_orientation(self, x, y, wrist_z, yaws, shift_along_shaft=0.0):
         current = self.planner.current_joints()
         best, best_dist = None, float('inf')
         for yaw in yaws:
+            # Tool shaft runs perpendicular (+pi/2) to the finger-closing yaw
+            shaft_yaw = yaw + math.pi / 2.0
+            tx = x + shift_along_shaft * math.cos(shaft_yaw)
+            ty = y + shift_along_shaft * math.sin(shaft_yaw)
             quat = top_down_quaternion(yaw)
-            sol = self.planner.compute_ik(self.planner.make_pose(x, y, wrist_z, quat))
+            sol = self.planner.compute_ik(self.planner.make_pose(tx, ty, wrist_z, quat))
             if sol is None:
                 continue
             dist = joint_distance(sol, current)
             if dist < best_dist:
-                best, best_dist = quat, dist
+                best = (quat, yaw, tx, ty)
+                best_dist = dist
         return best
 
     def _in_reach(self, x, y):
