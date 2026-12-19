@@ -711,7 +711,11 @@ ros2 topic echo /pick_status</code></pre>
   </div>
   <p class="small muted">Final tuned values from <code>grasp_planning.yaml</code> and <code>estimate_pose.py</code>. The negative height nudges push the fingers lower on thin tools. The 4&nbsp;mm minimum above the table still applies.</p>
 
-  <p><b>Detector accuracy.</b> <span class="todo-inline">TODO: paste per-class mAP@0.5 from <code>python evaluate.py</code> (runs/eval_test/metrics.json) and add the confusion matrix image.</span></p>
+  <p><b>Detector accuracy.</b> <span class="todo-inline">TODO: paste per-class mAP@0.5 from <code>python evaluate.py</code> (runs/eval_test/metrics.json).</span></p>
+<figure class="fig" style="margin:0 0 1rem">
+  <img src="assets/img/detector_accuracy.jpeg" alt="YOLO11 detector evaluation results and confusion matrix">
+  <figcaption>Detector evaluation summary and confusion matrix.</figcaption>
+</figure>
 
   <h3><span class="q">4b</span>Pictures and video</h3>
   <figure class="fig">
