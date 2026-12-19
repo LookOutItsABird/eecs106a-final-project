@@ -44,9 +44,8 @@
       <p class="meta">Wilfred Gonzalez · Akira Murata · Zoe Petty · Amrik Verma</p>
     </div>
     <figure>
-      <!-- TODO: replace with a photo of the robot mid-grasp, e.g. assets/img/hero.jpg -->
-      <img src="assets/img/wrist_camera_view.jpg" alt="Top-down view from the wrist camera: a red-handled claw hammer lying on the wooden workbench">
-      <figcaption>What the robot sees from its observe pose: one frame from the wrist-mounted RealSense.</figcaption>
+      <img src="assets/img/perception_view.jpg" alt="Perception debug view from the observe pose: pliers, hex key, measuring tape, claw hammer and two screwdrivers on the table, each outlined by its SAM mask and labeled with class, confidence, length and yaw, with red and green arrows showing each tool's axes">
+      <figcaption>What the robot sees from its observe pose: the live perception output. Each tool has its SAM mask, class and confidence, measured length and yaw, and its axes (red x toward the wider end, green y). Low-confidence detections like the 0.26 and 0.41 labels are ignored, because pick_and_place only uses detections above 0.65.</figcaption>
     </figure>
   </div>
 </header>
@@ -285,11 +284,7 @@
     <figcaption><b>Figure 1.</b> Hardware overview. Everything except the bins and tags is the standard lab station.</figcaption>
   </figure>
 
-  <div class="grid-2">
-    <figure><img src="assets/img/workspace-image.jpg" alt="Full workstation setup with UR7e arm, table, and five tagged bins"><figcaption>Full station (UR7e, table, five tagged bins)</figcaption></figure>
-    
-    <div class="todo">TODO: close-up of the wrist: RealSense mount + gripper<br>assets/img/wrist.jpg</div>
-  </div>
+  <figure class="fig" style="max-width:480px;margin:1.5rem auto"><img src="assets/img/workspace-image.jpg" alt="The UR7e arm with its gripper and wrist-mounted camera above the workbench. Pliers, a measuring tape, three screwdrivers and a hex key lie on the table, surrounded by clear plastic bins with printed ArUco tags. The hammer is already in its bin." loading="lazy"><figcaption>Full station: the UR7e with its gripper and wrist camera, the tools on the table and the ArUco-tagged bins (the hammer has already been sorted).</figcaption></figure>
 
   <h3><span class="q">3b</span>Parts list</h3>
   <div class="table-wrap">
@@ -698,14 +693,14 @@ ros2 topic echo /pick_status</code></pre>
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th>Tool</th><th>Grasp offset<br><span class="muted small">(× length, along x)</span></th><th>Height nudge</th><th>Nominal height</th><th>Successful sorts</th></tr>
+        <tr><th>Tool</th><th>Grasp offset<br><span class="muted small">(× length, along x)</span></th><th>Height nudge</th><th>Nominal height</th></tr>
       </thead>
       <tbody>
-        <tr><td>Hammer</td><td><code>+0.25</code></td><td>0</td><td>30&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
-        <tr><td>Hex key</td><td><code>−0.15</code></td><td>−15&nbsp;mm</td><td>6&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
-        <tr><td>Screwdriver</td><td><code>0.0</code></td><td>0</td><td>25&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
-        <tr><td>Pliers</td><td><code>−0.15</code></td><td>−10&nbsp;mm</td><td>20&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
-        <tr><td>Measuring tape</td><td><code>0.0</code> (centered)</td><td>0</td><td>45&nbsp;mm</td><td><span class="todo-inline">TODO&nbsp;__/__</span></td></tr>
+        <tr><td>Hammer</td><td><code>+0.25</code></td><td>0</td><td>30&nbsp;mm</td></tr>
+        <tr><td>Hex key</td><td><code>−0.15</code></td><td>−15&nbsp;mm</td><td>6&nbsp;mm</td></tr>
+        <tr><td>Screwdriver</td><td><code>0.0</code></td><td>0</td><td>25&nbsp;mm</td></tr>
+        <tr><td>Pliers</td><td><code>−0.15</code></td><td>−10&nbsp;mm</td><td>20&nbsp;mm</td></tr>
+        <tr><td>Measuring tape</td><td><code>0.0</code> (centered)</td><td>0</td><td>45&nbsp;mm</td></tr>
       </tbody>
     </table>
   </div>
@@ -713,17 +708,13 @@ ros2 topic echo /pick_status</code></pre>
 
   <p><b>Detector accuracy.</b></p>
 <figure class="fig" style="margin:0 0 1rem">
-  <img src="assets/img/detector_accuracy.jpeg" alt="YOLO11 detector evaluation results and confusion matrix">
-  <figcaption>Detector evaluation summary.</figcaption>
+  <img src="assets/img/detector_accuracy.jpeg" alt="evaluate.py output: per-class precision, recall, mAP50 and mAP50-95 on the test split">
+  <figcaption>Detector evaluation summary: output of <code>evaluate.py</code> on the held-out test split.</figcaption>
 </figure>
+  <p>These numbers measure how well the trained YOLO&nbsp;11 model recognizes the tools in our labeled dataset images, not how well the robot performs on real objects. They come from the test split: labeled photos the model never saw during training. For each image, the model's predicted boxes were compared with the boxes we drew by hand. <b>Precision</b> is the fraction of predicted boxes that were correct, and <b>recall</b> is the fraction of labeled tools the model found. <b>mAP50</b> and <b>mAP50-95</b> summarize precision over all confidence thresholds, counting a box as correct when it overlaps the hand-drawn box by at least 50% (mAP50) or, averaged, by 50–95% (mAP50-95). Because the test images were collected the same way as the training images (our tools, our table, the wrist camera at the observe pose), these scores show the model is effective on images like the ones we collected. They say nothing about grasp success, localization accuracy or performance under different conditions.</p>
 
   <h3><span class="q">4b</span>Pictures and video</h3>
   <figure class="fig">
-    <!-- TODO: replace this box with the demo video. Either a YouTube embed:
-         <div class="video"><iframe src="https://www.youtube.com/embed/VIDEO_ID" title="D.U.M.-E. III demo" allowfullscreen></iframe></div>
-         or a file in assets/video (keep it under ~50 MB for GitHub):
-         <video controls preload="metadata" poster="assets/img/hero.jpg"><source src="assets/video/demo.mp4" type="video/mp4"></video> -->
-    <figure class="fig">
       <div class="video">
         <iframe src="https://www.youtube.com/embed/vBzWpT_dRyo" title="D.U.M.-E. III demo" allowfullscreen></iframe>
       </div>
@@ -736,17 +727,8 @@ ros2 topic echo /pick_status</code></pre>
       <figcaption>Detections with SAM masks and the estimated tool axes.</figcaption>
     </figure>
     <figure class="fig" style="margin:0">
-      <div class="todo">TODO: RViz with tool TF frames, bin_&lt;tool&gt; frames and /grasp_markers</div>
-      <figcaption>Tool frames, bin frames and planned grasps in RViz.</figcaption>
-    </figure>
-    <figure class="fig" style="margin:0">
       <img src="assets/img/pickup_hex.jpeg" alt="UR7e parallel-jaw gripper grasping a hex key close to the workbench">
       <figcaption>Grasping the thinnest tool (hex key).</figcaption>
-    </figure>
-
-    <figure class="fig" style="margin:0">
-      <div class="todo">TODO: photo of all five tools in their bins after a run</div>
-      <figcaption>End state: every tool in its bin.</figcaption>
     </figure>
   </div>
 </section>
@@ -819,7 +801,7 @@ ros2 topic echo /pick_status</code></pre>
        The contributions below were drafted from the git history; correct anything that is off. -->
   <div class="team">
     <div class="member">
-      <div class="photo">WG</div>
+      <img class="photo" src="assets/img/wilfred.jpg" alt="Portrait of Wilfred Gonzalez" style="width: 100%; aspect-ratio: 1 / 1; height: auto; object-fit: cover; object-position: 50% 20%;">
       <div class="body">
         <h4>Wilfred Gonzalez</h4>
         <div class="role">Dataset, detector &amp; on-robot tuning</div>
@@ -832,7 +814,7 @@ ros2 topic echo /pick_status</code></pre>
       </div>
     </div>
     <div class="member">
-      <div class="photo">AM</div>
+      <img class="photo" src="assets/img/akira.jpg" alt="Portrait of Akira Murata" style="width: 100%; aspect-ratio: 1 / 1; height: auto; object-fit: cover; object-position: 50% 20%;">
       <div class="body">
         <h4>Akira Murata</h4>
         <div class="role">Architecture &amp; software lead</div>
@@ -858,7 +840,7 @@ ros2 topic echo /pick_status</code></pre>
       </div>
     </div>
     <div class="member">
-      <div class="photo">AV</div>
+      <img class="photo" src="assets/img/amrik.jpg" alt="Portrait of Amrik Verma" style="width: 100%; aspect-ratio: 1 / 1; height: auto; object-fit: cover; object-position: 50% 20%;">
       <div class="body">
         <h4>Amrik Verma</h4>
         <div class="role">AR tags &amp; multi-tool support</div>
