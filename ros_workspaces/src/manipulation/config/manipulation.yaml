@@ -1,0 +1,72 @@
+pick_and_place:
+  ros__parameters:
+    dry_run: false              # true = plan everything, move nothing
+    auto_start: false           # false = wait for: ros2 topic pub --once /pick_request std_msgs/String "{data: all}"
+    # The tools to pick, in this order for "all" (names from perception/tool_classes.py).
+    # Every tool here needs an AR-tag bin (perception/config/bins.yaml) or a place_<tool> fallback.
+    tools_to_pick: [hammer, hex_key, screwdriver, measuring_tape, pliers]
+
+    # ---- where each tool goes
+    # With use_bin_frames: true the target is the bin_<tool> TF frame that perception's
+    # bin_localizer builds from the AR tags. The place_* spots below are then only a fallback
+    # for a tool whose bin has not been located. Add place_<tool> for any tool you want a
+    # fallback for; a tool with neither a bin frame nor a place_<tool> is skipped.
+    use_bin_frames: true
+    bin_frame_prefix: bin_
+    bin_frame_max_age: 30.0      # ignore a bin frame older than this (s): bin_localizer stopped
+    bin_lock_service: /bin_localizer/lock_bins   # called with true after the observe step; "" = don't
+    bin_clearance_height: 0.16  # the bottom of the held tool hovers this far above the bin floor
+                                # before lowering (m): must be more than the bin wall height
+    bin_z_tolerance: 0.15       # refuse a bin whose frame z is more than this from the table z (m):
+                                # catches a bad tag pose before the gripper is sent into the table
+    bin_check_collisions: false # true once the bins are in obstacles.yaml: the straight moves
+                                # into and out of a bin then check for collisions with its walls
+    bin_wait_sec: 10.0          # on the first pick, wait this long for the bin frames to appear;
+                                # bin_lock_service is called once every tool's bin is located
+
+    # Fixed fallback spots: [x, y] in base_link (m), used only when a tool's bin has not been
+    # located. All 5 tools have an AR-tag bin, so these are OFF: a tool whose bin is not located
+    # is skipped instead of being dropped at a spot nobody measured. To enable one, MEASURE the
+    # spot on your table, check it is inside reach_box, and uncomment it. The table height is
+    # taken from perception.
+    # place_hex_key: [0.35, 0.45]
+    # place_hammer: [0.45, 0.45]
+    # place_screwdriver: [0.55, 0.45]
+    # place_pliers: [0.35, 0.55]
+    # place_measuring_tape: [0.45, 0.55]
+
+    # Release the tool this far above where it would touch down: above the table for the
+    # place_* spots, above the bin frame (the bin floor) for AR-tag bins.
+    place_drop_height: 0.085
+    place_drop_height_hammer: 0.015           # drops low near the bin floor / table
+    place_drop_height_screwdriver: 0.085      # adjusts per Tupperware wall height (m)
+    place_drop_height_pliers: 0.085
+    place_drop_height_measuring_tape: 0.055
+    place_drop_height_hex_key: 0.0225
+    # Optional manual override (m) if tool detection already reports the shifted head grasp point:
+    hammer_head_shift_m: 0.0
+
+    # Observe pose: all zeros = wherever the arm is when the node starts (free-drive it to a
+    # spot where the camera sees the whole table AND every bin tag, like Lab 5). Or fill in
+    # 6 joint angles (rad).
+    observe_joint_names: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint,
+                          wrist_1_joint, wrist_2_joint, wrist_3_joint]
+    observe_joints: [4.7711, -1.7599, -2.0003, -0.9605, 1.5755, -3.0656]
+
+    # perception
+    detections_to_average: 3
+    detection_timeout: 15.0
+    settle_sec: 1.0             # wait after reaching the observe pose before trusting detections
+    min_confidence: 0.65
+
+    # motion
+    velocity_scaling: 1.5
+    acceleration_scaling: 1.6
+    planning_time: 2.0
+    controller: scaled_joint_trajectory_controller
+    reach_box: [-0.9, 0.9, -0.9, 0.9]   # fingertip x_min, x_max, y_min, y_max (base_link)
+
+    # gripper (Lab 5 /toggle_gripper service, which only toggles)
+    gripper_service: /toggle_gripper
+    gripper_starts_open: true   # must match the real gripper when the node starts
+    gripper_settle_sec: 1.0

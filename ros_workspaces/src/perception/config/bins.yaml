@@ -1,0 +1,43 @@
+# One ArUco tag per bin. Loaded by two nodes, each reads its own section:
+#   aruco_detector  finds the tags in the color image -> TF frames ar_marker_<id>
+#   bin_localizer   ar_marker_<id> + offset below      -> TF frames bin_<tool>
+# pick_and_place then drops each tool at the bin_<tool> frame.
+
+aruco_detector:
+  ros__parameters:
+    dictionary: DICT_5X5_50   # AprilTag 16h5: 4x4 data grid, ids 0 to 29
+    marker_length_m: 0.05            # EDIT: measure the printed black square
+
+bin_localizer:
+  ros__parameters:
+    base_frame: base_link
+    tag_frame_prefix: ar_marker_
+    bin_frame_prefix: bin_
+    frames_to_average: 20       # samples averaged per bin
+    min_samples: 5              # a bin is "located" after this many good samples
+    outlier_threshold_m: 0.03   # samples farther than this from the median are dropped
+    flatten_to_yaw: true        # use only the tag's heading (the bin frame's z is always up)
+
+    # tag_id: the id printed in the tag (must be unique per bin).
+    # offset_xyz: from the CENTER OF THE TAG to the CENTER OF THE BIN FLOOR, in meters, in the
+    #   "flat tag frame": x along the tag's x axis (to the right as you look at the tag), z UP,
+    #   y = z cross x. pick_and_place releases the tool just above this point, so z must reach
+    #   from the tag down to the floor of the bin (negative if the tag is above the floor).
+    #   A tag lying flat on the table next to the bin and one on the bin's wall need different
+    #   offsets: measure it, then check the bin_<tool> frame in RViz (Fixed Frame base_link).
+    bins:
+      hex_key:
+        tag_id: 2
+        offset_xyz: [0.0, -0.065, 0.05]    # EDIT    -
+      hammer:
+        tag_id: 1
+        offset_xyz: [0.0, -0.19, 0.01]    # EDIT
+      screwdriver:
+        tag_id: 3
+        offset_xyz: [0.0, 0.15, 0.01]    # EDIT
+      pliers:
+        tag_id: 4
+        offset_xyz: [0.0, 0.185, 0.01]    # EDIT
+      measuring_tape:
+        tag_id: 5
+        offset_xyz: [0.0, 0.14, 0.01]    # EDIT

@@ -1,0 +1,4 @@
+# ultralytics training/eval output and downloaded base weights
+runs/
+*.pt
+!weights/*.pt
